@@ -1,0 +1,53 @@
+{
+    "branches": [
+        "master",
+        {
+            "name": "next",
+            "prerelease": "Beta"
+        }
+    ],
+    "tagFormat": "xwiki-helm-${version}",
+    "plugins": [
+        [
+            "@semantic-release/exec",
+            {
+                "analyzeCommitsCmd": "node scripts/release/jira-release.mjs analyze '${lastRelease.gitHead || \"\"}'",
+                "generateNotesCmd": "node scripts/release/jira-release.mjs notes '${lastRelease.gitHead || \"\"}' '${nextRelease.version}'",
+                "prepareCmd": "mkdir -p .cr-release-packages && sed -i \"s/^version: .*/version: ${nextRelease.version}/\" charts/xwiki/Chart.yaml && helm dependency update charts/xwiki && helm package charts/xwiki --destination .cr-release-packages --sign --key 'XWiki SAS' --keyring $CR_KEYRING --passphrase-file $CR_PASSPHRASE_FILE",
+                "publishCmd": "helm push .cr-release-packages/xwiki-${nextRelease.version}.tgz oci://git.xwikisas.com:5050/xwikisas/swp/xwiki/contrib-xwiki-helm"
+            }
+        ],
+        [
+            "@semantic-release/git",
+            {
+                "assets": [
+                    "charts/xwiki/Chart.yaml"
+                ],
+                "message": "[release] Release xwiki-helm ${nextRelease.version} [skip ci]"
+            }
+        ],
+        [
+            "@semantic-release/github",
+            {
+                "assets": [
+                    {
+                        "path": ".cr-release-packages/*.tgz",
+                        "label": "Helm Chart"
+                    },
+                    {
+                        "path": ".cr-release-packages/*.prov",
+                        "label": "Provenance File"
+                    }
+                ],
+                "successComment": false,
+                "failComment": false
+            }
+        ],
+        [
+            "@semantic-release/exec",
+            {
+                "successCmd": "./scripts/publish-gh-pages.sh"
+            }
+        ]
+    ]
+}
