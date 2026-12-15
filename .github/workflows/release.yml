@@ -26,11 +26,19 @@ permissions:
   pull-requests: write
 
 jobs:
+  # Nothing is published when the chart does not pass its tests
+  tests:
+    uses: ./.github/workflows/tests.yml
+    with:
+      all: true
+    secrets: inherit
+
   release:
+    needs: tests
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           repository: ${{ github.event.repository.full_name }}
@@ -42,7 +50,7 @@ jobs:
           git config user.email "$GITHUB_ACTOR@users.noreply.github.com"
 
       - name: Install Helm
-        uses: azure/setup-helm@v3
+        uses: azure/setup-helm@v5
 
       - name: Prepare GPG key
         run: |
@@ -59,14 +67,14 @@ jobs:
           GPG_PASSPHRASE: "${{ secrets.GPG_PASSPHRASE }}"
 
       - name: Login to XWiki SAS Container Registry
-        uses: docker/login-action@v1
+        uses: docker/login-action@v4
         with:
           registry: ${{ vars.XWIKISAS_REGISTRY }}
           username: ${{ vars.XWIKISAS_REGISTRY_USER }}
           password: ${{ secrets.XWIKISAS_REGISTRY_TOKEN }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
 
