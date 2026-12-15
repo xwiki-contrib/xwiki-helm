@@ -2,6 +2,35 @@ apiVersion: v1
 entries:
   xwiki:
   - apiVersion: v2
+    created: "2026-12-15T15:22:06.322758296Z"
+    description: XWiki is a free wiki software platform written in Java with a design
+      emphasis on extensibility. XWiki is an enterprise wiki. It includes WYSIWYG
+      editing, OpenDocument based document import/export, semantic annotations and
+      tagging, and advanced permissions management.
+    digest: b49df2470b0ccf7d301aaad3b9cc53893f1a9f76ca0d42dc2e038224936d7001
+    home: http://xwiki.org
+    icon: https://www.xwiki.org/xwiki/bin/download/Main/Logo/logo-x.png
+    keywords:
+    - xwiki
+    maintainers:
+    - email: sharma.ashish960@gmail.com
+      name: Ashish Sharma
+    - email: ludovic@xwiki.com
+      name: Ludovic Dubost
+    - email: guilherme.sautner@xwiki.com
+      name: Guilherme Sautner
+    - email: arsene.fougerouse@xwiki.com
+      name: Arsène Fougerouse
+    - email: martin.moreira@xwiki.com
+      name: Martin Moreira de Jesus
+    name: xwiki
+    sources:
+    - https://github.com/xwiki-contrib/docker-xwiki
+    type: application
+    urls:
+    - https://github.com/xwiki-contrib/xwiki-helm/releases/download/xwiki-helm-2.0.0-Beta.1/xwiki-2.0.0-Beta.1.tgz
+    version: 2.0.0-Beta.1
+  - apiVersion: v2
     created: "2026-11-06T14:58:44.188361649Z"
     dependencies:
     - name: common
@@ -3023,4 +3052,4 @@ entries:
     urls:
     - https://github.com/xwiki-contrib/xwiki-helm/releases/download/xwiki-1.0.0-Beta.0/xwiki-1.0.0-Beta.0.tgz
     version: 1.0.0-Beta.0
-generated: "2026-11-06T14:58:44.18854954Z"
+generated: "2026-12-15T15:22:06.319671847Z"
