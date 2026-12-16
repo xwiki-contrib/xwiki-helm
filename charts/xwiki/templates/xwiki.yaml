@@ -17,7 +17,14 @@ metadata:
 spec:
   replicas: {{ .Values.cluster.replicas }}
   {{- if .Values.workloadStateful }}
+  {{- /* TCPPING reaches the pods by their per-pod DNS names, which only exist for the StatefulSet's serviceName. */}}
+  {{- if and .Values.cluster.enabled (eq (include "xwiki.jgroups.discovery" .) "tcpPing") }}
+  serviceName: {{ include "xwiki.jgroups.headlessService.name" . }}
+  {{- else }}
   serviceName: {{ $fullName }}
+  {{- end }}
+  {{- else if and .Values.cluster.enabled (eq (include "xwiki.jgroups.discovery" .) "tcpPing") }}
+  {{- fail "cluster.jgroups.discovery=tcpPing requires workloadStateful=true: TCPPING needs the stable pod names of a StatefulSet" }}
   {{- end }}
   selector:
     matchLabels:
@@ -54,7 +61,8 @@ spec:
           ports:
             - containerPort: {{ .Values.service.internalPort }}
           {{- if (.Values.cluster.enabled) }}
-            - containerPort: {{ .Values.cluster.jgroups.port }}
+            - name: jgroups
+              containerPort: {{ .Values.cluster.jgroups.port }}
           {{- end }}
           {{- if .Values.prometheus.javaagent.enabled }}
             - containerPort: {{ .Values.prometheus.javaagent.port }}

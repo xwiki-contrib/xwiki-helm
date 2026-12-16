@@ -12,7 +12,8 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 {{- end }}
-{{- if .Values.cluster.enabled }}
+{{- /* Only KUBE_PING reads the Kubernetes API, to list the pods of the cluster. */}}
+{{- if and .Values.cluster.enabled (eq (include "xwiki.jgroups.discovery" .) "kubePing") }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
