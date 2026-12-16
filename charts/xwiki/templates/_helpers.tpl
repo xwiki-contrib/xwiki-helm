@@ -463,7 +463,9 @@ Init Containers
     - |
       {{ include "xwiki.initContainer.execLog" "xwiki-data-permissions" | nindent 6 }}
       chown -R "{{ .Values.containerSecurityContext.runAsUser }}:{{ .Values.securityContext.fsGroup }}" /usr/local/xwiki/data
+  {{- if .Values.volumePermissions.containerSecurityContext.enabled }}
   securityContext: {{- omit .Values.volumePermissions.containerSecurityContext "enabled" | toYaml | nindent 4 }}
+  {{- end }}
   resources:
     {{- toYaml .Values.resources | nindent 4 }}
   volumeMounts:

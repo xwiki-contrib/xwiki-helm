@@ -186,3 +186,22 @@ tests:
       - matchSnapshot:
           path: spec.template.spec.volumes
         template: xwiki.yaml
+  - it: should set the security context of the volume permissions init container
+    set:
+      volumePermissions.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext.runAsUser
+          value: 0
+        template: xwiki.yaml
+  - it: should not set the security context of the volume permissions init container when disabled
+    set:
+      volumePermissions.enabled: true
+      volumePermissions.containerSecurityContext.enabled: false
+    asserts:
+      - exists:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")]
+        template: xwiki.yaml
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext
+        template: xwiki.yaml
