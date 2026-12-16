@@ -150,7 +150,7 @@ Database env vars
       name: "{{ .Release.Name }}-postgresql"
       key: password
     {{- else }}
-      name: {{ .Release.Name | quote }}
+      name: {{ include "xwiki.fullname" . }}
       key: DB_PASSWORD
     {{- end }}
 - name: DB_HOST

@@ -231,3 +231,35 @@ tests:
       - notExists:
           path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext
         template: xwiki.yaml
+  - it: should read the password of an external database from the Secret of the chart
+    release:
+      name: release
+    set:
+      mysql.enabled: false
+      externalDB.host: db
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: release-xwiki
+                key: DB_PASSWORD
+        template: xwiki.yaml
+  - it: should read the password of the bundled MariaDB from the Secret of the chart
+    release:
+      name: release
+    set:
+      mysql.enabled: false
+      mariadb.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: release-xwiki
+                key: DB_PASSWORD
+        template: xwiki.yaml
