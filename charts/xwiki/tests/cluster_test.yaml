@@ -65,7 +65,7 @@ tests:
         documentIndex: 0
       - matchRegex:
           path: stringData["entrypoint"]
-          pattern: curl -L "\${KUBEPING_URL}"
+          pattern: curl -f[^"]*-o "\${KUBEPING_TMP}" "\${KUBEPING_URL}"
         template: initialization-secrets.yaml
       - matchRegex:
           path: stringData["entrypoint"]
@@ -87,6 +87,33 @@ tests:
         documentSelector:
           path: kind
           value: StatefulSet
+  - it: should only keep the KUBE_PING jar when its download is complete
+    template: initialization-secrets.yaml
+    set:
+      cluster.jgroups.discovery: kubePing
+    asserts:
+      # A file of the volume that is not a jar is downloaded again
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: if ! unzip -tqq "\${KUBEPING_JAR}"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: -o "\${KUBEPING_TMP}" "\${KUBEPING_URL}" \|\| ! unzip -tqq "\${KUBEPING_TMP}"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: mv -f "\${KUBEPING_TMP}" "\${KUBEPING_JAR}"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: 'echo >&2 "ERROR: [^"]*\${KUBEPING_URL}[^"]*"\s+exit 1'
+  - it: should quote the URL of the KUBE_PING jar and let the shell expand its version
+    template: initialization-secrets.yaml
+    set:
+      cluster.jgroups.discovery: kubePing
+      cluster.jgroups.kube_ping.url: https://mirror/kube-ping-${KUBEPING_VERSION}.jar?a=1&b=2
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: (?m)^\s*KUBEPING_URL="https://mirror/kube-ping-\${KUBEPING_VERSION}\.jar\?a=1&b=2"$
   - it: should support TCPPING with the pods of the StatefulSet
     set:
       cluster.jgroups.discovery: tcpPing

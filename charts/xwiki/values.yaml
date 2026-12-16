@@ -30,6 +30,13 @@ cluster:
       # Version of jgroups-kubernetes. 3.x needs Java 17 and the parsson and jakarta.json-api jars in the XWiki image.
       # Use 2.0.3.Final with the older images that do not have them.
       version: "3.0.0.Final"
+      # URL of the jar, in which ${KUBEPING_VERSION} is replaced. Its path has to end with the name of the jar, which is
+      # kept in the data volume and only downloaded again when it is missing or damaged.
+      # Without direct access to the Internet, either:
+      # - use an internal mirror: https://mirror.example.com/jgroups-kubernetes-${KUBEPING_VERSION}.jar
+      # - use a proxy: add https_proxy (http_proxy for an http:// URL) to extraEnvVars, with the URL of the proxy
+      # - mount the jar with extraVolumes and extraVolumeMounts, and use its path in the XWiki container:
+      #   file:///jars/jgroups-kubernetes-${KUBEPING_VERSION}.jar
       url: "https://nexus.xwiki.org/nexus/service/local/repositories/central/content/org/jgroups/kubernetes/jgroups-kubernetes/${KUBEPING_VERSION}/jgroups-kubernetes-${KUBEPING_VERSION}.jar"
 
 commonAnnotations: {}
