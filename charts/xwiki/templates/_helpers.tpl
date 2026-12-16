@@ -122,6 +122,18 @@ Define which image to use on Solr
 
 
 {{/*
+Whether an entry of javaOptsSecrets or customConfigsSecrets is read from an existing Secret, which takes both its name
+and its key. The value of any other entry is stored in the Secret of the chart.
+*/}}
+{{- define "xwiki.secretEntry.isExternal" -}}
+{{- with .secret -}}
+{{- if and .name .key -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Database env vars
 */}}
 {{- define "xwiki.database.env" }}
@@ -343,14 +355,9 @@ Init Containers for secrets
     - name: {{ $keySanitised | upper }}
       valueFrom:
         secretKeyRef:
-          {{- if hasKey $value "secret" }}
-          {{- if and $value.secret.name $value.secret.key }}
-          name: {{ $value.secret.name | default $fullName | quote }}
-          key: {{ $value.secret.key | default $keySanitised | quote }}
-          {{- else }}
-          name: {{ $fullName | quote }}
-          key: {{ $keySanitised | quote }}
-          {{- end }}
+          {{- if include "xwiki.secretEntry.isExternal" $value }}
+          name: {{ $value.secret.name | quote }}
+          key: {{ $value.secret.key | quote }}
           {{- else }}
           name: {{ $fullName | quote }}
           key: {{ $keySanitised | quote }}
@@ -362,14 +369,9 @@ Init Containers for secrets
     - name: {{ $keySanitised | upper }}
       valueFrom:
         secretKeyRef:
-          {{- if hasKey $value "secret" }}
-          {{- if and $value.secret.name $value.secret.key }}
-          name: {{ $value.secret.name | default $fullName | quote }}
-          key: {{ $value.secret.key | default $keySanitised | quote }}
-          {{- else }}
-          name: {{ $fullName | quote }}
-          key: {{ $keySanitised | quote }}
-          {{- end }}
+          {{- if include "xwiki.secretEntry.isExternal" $value }}
+          name: {{ $value.secret.name | quote }}
+          key: {{ $value.secret.key | quote }}
           {{- else }}
           name: {{ $fullName | quote }}
           key: {{ $keySanitised | quote }}
