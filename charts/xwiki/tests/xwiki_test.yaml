@@ -186,3 +186,155 @@ tests:
       - matchSnapshot:
           path: spec.template.spec.volumes
         template: xwiki.yaml
+  - it: should support value and valueFrom in extraEnvVars
+    set:
+      extraEnvVars:
+        - name: FOO
+          value: bar
+        - name: SMTP_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: smtp
+              key: password
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FOO
+            value: bar
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SMTP_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: smtp
+                key: password
+        template: xwiki.yaml
+  - it: should set the security context of the volume permissions init container
+    set:
+      volumePermissions.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext.runAsUser
+          value: 0
+        template: xwiki.yaml
+  - it: should not set the security context of the volume permissions init container when disabled
+    set:
+      volumePermissions.enabled: true
+      volumePermissions.containerSecurityContext.enabled: false
+    asserts:
+      - exists:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")]
+        template: xwiki.yaml
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext
+        template: xwiki.yaml
+  - it: should use the externalDB port for postgresql
+    release:
+      name: release
+    set:
+      mysql.enabled: false
+      externalDB.type: postgresql
+      externalDB.port: 5433
+      initContainers.database.enabled: true
+      initContainers.database.image: "postgresql:latest"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_PORT
+            valueFrom:
+              configMapKeyRef:
+                name: release-xwiki
+                key: DB_PORT
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: CHECK_DB
+            value: PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_DATABASE
+        template: xwiki.yaml
+  - it: should use the externalDB port for mysql
+    release:
+      name: release
+    set:
+      mysql.enabled: false
+      externalDB.type: mysql
+      externalDB.port: 5433
+      initContainers.database.enabled: true
+      initContainers.database.image: "mysql:latest"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_PORT
+            valueFrom:
+              configMapKeyRef:
+                name: release-xwiki
+                key: DB_PORT
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: CHECK_DB
+            value: mysqladmin ping -h $DB_HOST -P $DB_PORT -u $DB_USER -p$DB_PASSWORD
+        template: xwiki.yaml
+  - it: should use the externalDB port for mariadb
+    release:
+      name: release
+    set:
+      mysql.enabled: false
+      externalDB.type: mariadb
+      externalDB.port: 5433
+      initContainers.database.enabled: true
+      initContainers.database.image: "mariadb:latest"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_PORT
+            valueFrom:
+              configMapKeyRef:
+                name: release-xwiki
+                key: DB_PORT
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: CHECK_DB
+            value: mariadb-admin ping -h $DB_HOST -P $DB_PORT -u $DB_USER -p$DB_PASSWORD
+        template: xwiki.yaml
+  - it: should read the password of an external database from the Secret of the chart
+    release:
+      name: release
+    set:
+      mysql.enabled: false
+      externalDB.host: db
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: release-xwiki
+                key: DB_PASSWORD
+        template: xwiki.yaml
+  - it: should read the password of the bundled MariaDB from the Secret of the database
+    release:
+      name: release
+    set:
+      mysql.enabled: false
+      mariadb.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: release-mariadb
+                key: password
+        template: xwiki.yaml

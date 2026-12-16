@@ -1,15 +1,15 @@
 {{- if .Values.podDisruptionBudget.enabled }}
 {{- $fullName := include "xwiki.fullname" . -}}
-apiVersion: policy/v1beta1
+apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
   name: {{ $fullName }}
   labels:
     {{- include "xwiki.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
   annotations:
-    {{- if .Values.commonAnnotations }}
-    {{ .Values.commonAnnotations | toYaml | indent 4 }}
-    {{- end }}
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   {{- if .Values.podDisruptionBudget.minAvailable }}
   minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
@@ -19,5 +19,5 @@ spec:
   {{- end }}
   selector:
     matchLabels:
-      {{- include "xwiki.selectorLabels" . | nindent 4 }}
+      {{- include "xwiki.selectorLabels" . | nindent 6 }}
 {{- end }}

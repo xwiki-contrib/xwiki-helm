@@ -101,3 +101,20 @@ tests:
       - equal:
           path: data.DB_DATABASE
           value: xwikiedb
+      - notExists:
+          path: data.DB_PORT
+  - it: should set the externalDB port
+    set:
+      externalDB.port: 5433
+      mysql.enabled: false
+    asserts:
+      - equal:
+          path: data.DB_PORT
+          value: "5433"
+  - it: should ignore the externalDB port when the database is deployed by the chart
+    set:
+      externalDB.port: 5433
+      mysql.enabled: true
+    asserts:
+      - notExists:
+          path: data.DB_PORT

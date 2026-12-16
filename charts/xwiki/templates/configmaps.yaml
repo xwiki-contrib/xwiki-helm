@@ -6,10 +6,10 @@ metadata:
   name: {{ $fullName }}
   labels:
     {{- include "xwiki.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
   annotations:
-    {{- if .Values.commonAnnotations }}
-    {{ .Values.commonAnnotations | toYaml | indent 4 }}
-    {{- end }}
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 data:
 {{- if .Values.solr.enabled }}
   SOLR_BASEURL: "http://{{ $solrHost }}:{{ .Values.solr.service.externalPort }}/solr"
@@ -22,6 +22,9 @@ data:
   DB_USER: {{ .Values.externalDB.user | quote }}
   DB_HOST: {{ .Values.externalDB.host | quote }}
   DB_DATABASE: {{ .Values.externalDB.database | quote }}
+  {{- with include "xwiki.externalDB.port" . }}
+  DB_PORT: {{ . | quote }}
+  {{- end }}
 {{- end }}
 # {{- range $key, $value := .Values.database }}
 #   {{ $key }}: {{ $value | indent 4 }}

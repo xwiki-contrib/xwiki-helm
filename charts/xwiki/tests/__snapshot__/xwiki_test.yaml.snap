@@ -279,7 +279,7 @@ should use custom image:
       valueFrom:
         secretKeyRef:
           key: DB_PASSWORD
-          name: RELEASE-NAME
+          name: RELEASE-NAME-xwiki
     - name: DB_HOST
       valueFrom:
         configMapKeyRef:

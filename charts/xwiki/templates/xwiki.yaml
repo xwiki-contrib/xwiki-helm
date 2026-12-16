@@ -10,14 +10,21 @@ metadata:
   name: {{ $fullName }}
   labels:
     {{- include "xwiki.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
   annotations:
-    {{- if .Values.commonAnnotations }}
-    {{ .Values.commonAnnotations | toYaml | indent 4 }}
-    {{- end }}
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   replicas: {{ .Values.cluster.replicas }}
   {{- if .Values.workloadStateful }}
+  {{- /* TCPPING reaches the pods by their per-pod DNS names, which only exist for the StatefulSet's serviceName. */}}
+  {{- if and .Values.cluster.enabled (eq (include "xwiki.jgroups.discovery" .) "tcpPing") }}
+  serviceName: {{ include "xwiki.jgroups.headlessService.name" . }}
+  {{- else }}
   serviceName: {{ $fullName }}
+  {{- end }}
+  {{- else if and .Values.cluster.enabled (eq (include "xwiki.jgroups.discovery" .) "tcpPing") }}
+  {{- fail "cluster.jgroups.discovery=tcpPing requires workloadStateful=true: TCPPING needs the stable pod names of a StatefulSet" }}
   {{- end }}
   selector:
     matchLabels:
@@ -35,7 +42,7 @@ spec:
       labels:
         {{- include "xwiki.labels" . | nindent 8 }}
     spec:
-      serviceAccountName: {{ $fullName }}-sa
+      serviceAccountName: {{ include "xwiki.serviceAccountName" . }}
       initContainers:
         {{- include "xwiki.initSupportReadonly" . | nindent 8 }}
         {{- include "xwiki.initContainersSecrets" . | nindent 8 }}
@@ -54,7 +61,8 @@ spec:
           ports:
             - containerPort: {{ .Values.service.internalPort }}
           {{- if (.Values.cluster.enabled) }}
-            - containerPort: {{ .Values.cluster.jgroups.port }}
+            - name: jgroups
+              containerPort: {{ .Values.cluster.jgroups.port }}
           {{- end }}
           {{- if .Values.prometheus.javaagent.enabled }}
             - containerPort: {{ .Values.prometheus.javaagent.port }}
@@ -70,7 +78,11 @@ spec:
           {{- end }}
           {{- range .Values.extraEnvVars }}
             - name: {{ .name  }}
+            {{- if hasKey . "valueFrom" }}
+              valueFrom: {{- toYaml .valueFrom | nindent 16 }}
+            {{- else }}
               value: {{ .value | quote }}
+            {{- end }}
           {{- end }}
           {{ include "xwiki.database.env" . | indent 12 }}
           {{- if .Values.solr.enabled }}
@@ -224,7 +236,7 @@ spec:
   {{- else if not .Values.persistence.enabled }}
         - name: xwiki-data
           emptyDir: {}
-  {{- else if and .Values.workloadStateful (not .Values.cluster.enabled) }}
+  {{- else if and .Values.workloadStateful (or (not .Values.cluster.enabled) .Values.persistence.perPodVolumes) }}
   volumeClaimTemplates:
     - metadata:
         name: xwiki-data
@@ -249,6 +261,8 @@ spec:
         selector: {{- include "xwiki.tplvalues.render" (dict "value" .Values.persistence.selector "context" $) | nindent 10 }}
         {{- end }}
         {{- include "xwiki.storageClass" (dict "persistence" .Values.persistence "global" .Values.global) | nindent 8 }}
+  {{- else if and .Values.cluster.enabled .Values.persistence.perPodVolumes }}
+  {{- fail "persistence.perPodVolumes=true requires workloadStateful=true: only a StatefulSet can create one volume per pod" }}
   {{- else }}
         - name: xwiki-data
           persistentVolumeClaim:

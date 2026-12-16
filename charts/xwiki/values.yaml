@@ -7,6 +7,24 @@ cluster:
   replicas: 1
   jgroups:
     port: 7800
+    # How the cluster nodes find each other:
+    # - kubePing: KUBE_PING lists the pods through the Kubernetes API. It downloads the jgroups-kubernetes jar
+    #   (kube_ping.url) and creates a Role and a RoleBinding to read the pods.
+    # - dnsPing: DNS_PING queries a headless Service. Nothing is downloaded and no RBAC is needed, so it also works
+    #   on clusters without Internet access.
+    # - tcpPing: TCPPING contacts a static list of members, for networks where DNS_PING queries are not answered
+    #   properly. Requires workloadStateful: true.
+    # Switching an existing cluster to another discovery splits it in two until all its pods are restarted.
+    discovery: kubePing
+    # Headless Service created for dnsPing and tcpPing. Defaults to <fullname>-headless.
+    headlessServiceName: ""
+    # DNS domain of the Kubernetes cluster, used to build the fully qualified names for dnsPing and tcpPing.
+    clusterDomain: cluster.local
+    tcp_ping:
+      # Members, as host[port]. Defaults to the StatefulSet pods:
+      # <fullname>-N.<headlessServiceName>.<namespace>.svc.<clusterDomain>[<port>] for N below cluster.replicas.
+      # The -Djgroups.tcpping.initial_hosts Java property, if set, replaces this list.
+      initialHosts: []
     kube_ping:
       version: "2.0.1.Final"
       url: "https://nexus.xwiki.org/nexus/service/local/repositories/central/content/org/jgroups/kubernetes/jgroups-kubernetes/${KUBEPING_VERSION}/jgroups-kubernetes-${KUBEPING_VERSION}.jar"
@@ -32,6 +50,10 @@ service:
   # Reference: https://kubernetes.io/docs/reference/networking/virtual-ips/#session-affinity
   sessionAffinity: ClientIP
 serviceAccount:
+  # Create the ServiceAccount of the XWiki pods. When false, the pods use the existing one given in "name".
+  create: true
+  # Defaults to <fullname>-sa, or to the "default" ServiceAccount of the namespace when "create" is false.
+  name: ""
   annotations: {}
 resources: {}
 #  limits:
@@ -64,6 +86,11 @@ javaOptsSecrets:
 extraEnvVars: []
 #  - name: FOO
 #    value: "bar"
+#  - name: SMTP_PASSWORD
+#    valueFrom:
+#      secretKeyRef:
+#        name: smtp
+#        key: password
 
 # Optionally specify an extra list of additional volumes.
 extraVolumes: []
@@ -318,6 +345,8 @@ externalDB:
   user: ''
   database: ''
   host: ''
+  # Port of the database, when it's not the default one of its type
+  port: ''
   # To set if database init containers are enabled, supported values are mysql, postgresql, mariadb
   type: ''
   # If set to true default secret will not be created, use custom secret
@@ -492,6 +521,16 @@ persistence:
   selector: {}
   dataSource: {}
   customVolume: {}
+  # Only used when cluster.enabled is true: give each XWiki pod its own volume instead of sharing the "xwiki" claim
+  # between all of them. Requires workloadStateful: true, and has no effect with existingClaim or customVolume.
+  # The nodes then no longer share their attachments nor their authentication keys, so also configure:
+  # - a shared attachment store: S3, or a ReadWriteMany volume (extraVolumes, extraVolumeMounts) set as
+  #   store.file.directory in customConfigs (xwiki.properties);
+  # - the same xwiki.authentication.validationKey and xwiki.authentication.encryptionKey on all the nodes, in
+  #   customConfigsSecrets (xwiki.cfg).
+  # Kubernetes refuses this change on an existing StatefulSet: delete it first with --cascade=orphan. The new volumes
+  # start empty, the previous data stays in the "xwiki" claim.
+  perPodVolumes: false
 
 ## Read about PostDistribution budget at https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
 ## Use only on a clustered setup
@@ -682,6 +721,7 @@ logback:
 
 # Enable Autoscaling for the xwiki deployment/statefullSet:
 # https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/
+# Autoscaling XWiki is not supported: set a fixed number of nodes with cluster.replicas.
 autoscaling:
   enabled: false
   minReplicas: 1

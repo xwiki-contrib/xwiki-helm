@@ -100,7 +100,7 @@ Create the name of the service account to use
 */}}
 {{- define "xwiki.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create }}
-{{- default (include "xwiki.fullname" .) .Values.serviceAccount.name }}
+{{- default (printf "%s-sa" (include "xwiki.fullname" .)) .Values.serviceAccount.name }}
 {{- else }}
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}
@@ -198,6 +198,27 @@ Major version of Solr, found in the tag of the image by default
 {{- define "solr.majorVersion" -}}
 {{- .Values.solr.majorVersion | default (regexFind "^[0-9]+" (.Values.solr.image.tag | toString)) }}
 {{- end }}
+
+{{/*
+Whether an entry of javaOptsSecrets or customConfigsSecrets is read from an existing Secret, which takes both its name
+and its key. The value of any other entry is stored in the Secret of the chart.
+*/}}
+{{- define "xwiki.secretEntry.isExternal" -}}
+{{- with .secret -}}
+{{- if and .name .key -}}
+true
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Port of the external database. Empty when it's not set or when the database is deployed by the chart.
+*/}}
+{{- define "xwiki.externalDB.port" -}}
+{{- if not (include "xwiki.database.type" .) -}}
+{{- .Values.externalDB.port -}}
+{{- end -}}
+{{- end -}}
 
 {{/*
 Type of the database deployed by the chart (mariadb, mysql or postgresql), empty when an external one is used
@@ -300,7 +321,7 @@ Database env vars
       name: {{ include "xwiki.database.fullname" . | quote }}
       key: password
     {{- else }}
-      name: {{ .Release.Name | quote }}
+      name: {{ include "xwiki.fullname" . }}
       key: DB_PASSWORD
     {{- end }}
 - name: DB_HOST
@@ -318,6 +339,13 @@ Database env vars
     configMapKeyRef:
       name: {{ include "xwiki.fullname" . }}
       key: DB_DATABASE
+{{- if include "xwiki.externalDB.port" . }}
+- name: DB_PORT
+  valueFrom:
+    configMapKeyRef:
+      name: {{ include "xwiki.fullname" . }}
+      key: DB_PORT
+{{- end }}
 {{- end }}
 
 {{/*
@@ -335,14 +363,15 @@ Image for the database init container
 Command for the database init container
 */}}
 {{- define "xwiki.initContainer.database.command" -}}
+  {{- $port := include "xwiki.externalDB.port" . }}
   {{- if .Values.initContainers.database.command }}
 {{ .Values.initContainers.database.command }}
   {{- else if or (eq (include "xwiki.database.type" .) "mariadb") (and (not (include "xwiki.database.type" .)) (eq .Values.externalDB.type "mariadb")) }}
-mariadb-admin ping -h $DB_HOST -u $DB_USER -p$DB_PASSWORD
+mariadb-admin ping -h $DB_HOST{{ if $port }} -P $DB_PORT{{ end }} -u $DB_USER -p$DB_PASSWORD
   {{- else if or .Values.mysql.enabled (eq .Values.externalDB.type "mysql") }}
-mysqladmin ping -h $DB_HOST -u $DB_USER -p$DB_PASSWORD
+mysqladmin ping -h $DB_HOST{{ if $port }} -P $DB_PORT{{ end }} -u $DB_USER -p$DB_PASSWORD
   {{- else if or .Values.postgresql.enabled (eq .Values.externalDB.type "postgresql") }}
-PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST -U $DB_USER -d $DB_DATABASE
+PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST{{ if $port }} -p $DB_PORT{{ end }} -U $DB_USER -d $DB_DATABASE
   {{- end }}
 {{- end }}
 
@@ -503,14 +532,9 @@ Init Containers for secrets
     - name: {{ $keySanitised | upper }}
       valueFrom:
         secretKeyRef:
-          {{- if hasKey $value "secret" }}
-          {{- if and $value.secret.name $value.secret.key }}
-          name: {{ $value.secret.name | default $fullName | quote }}
-          key: {{ $value.secret.key | default $keySanitised | quote }}
-          {{- else }}
-          name: {{ $fullName | quote }}
-          key: {{ $keySanitised | quote }}
-          {{- end }}
+          {{- if include "xwiki.secretEntry.isExternal" $value }}
+          name: {{ $value.secret.name | quote }}
+          key: {{ $value.secret.key | quote }}
           {{- else }}
           name: {{ $fullName | quote }}
           key: {{ $keySanitised | quote }}
@@ -522,14 +546,9 @@ Init Containers for secrets
     - name: {{ $keySanitised | upper }}
       valueFrom:
         secretKeyRef:
-          {{- if hasKey $value "secret" }}
-          {{- if and $value.secret.name $value.secret.key }}
-          name: {{ $value.secret.name | default $fullName | quote }}
-          key: {{ $value.secret.key | default $keySanitised | quote }}
-          {{- else }}
-          name: {{ $fullName | quote }}
-          key: {{ $keySanitised | quote }}
-          {{- end }}
+          {{- if include "xwiki.secretEntry.isExternal" $value }}
+          name: {{ $value.secret.name | quote }}
+          key: {{ $value.secret.key | quote }}
           {{- else }}
           name: {{ $fullName | quote }}
           key: {{ $keySanitised | quote }}
@@ -623,7 +642,9 @@ Init Containers
     - |
       {{ include "xwiki.initContainer.execLog" "xwiki-data-permissions" | nindent 6 }}
       chown -R "{{ .Values.containerSecurityContext.runAsUser }}:{{ .Values.securityContext.fsGroup }}" /usr/local/xwiki/data
+  {{- if .Values.volumePermissions.containerSecurityContext.enabled }}
   securityContext: {{- omit .Values.volumePermissions.containerSecurityContext "enabled" | toYaml | nindent 4 }}
+  {{- end }}
   resources:
     {{- toYaml .Values.resources | nindent 4 }}
   volumeMounts:
@@ -773,6 +794,170 @@ Extra user-defined init containers.
     {{- end }}
 {{- end }}
 {{- end }}
+{{- end -}}
+
+{{/*
+JGroups discovery used by the XWiki cluster: dnsPing, kubePing or tcpPing.
+*/}}
+{{- define "xwiki.jgroups.discovery" -}}
+{{- $discovery := .Values.cluster.jgroups.discovery | default "kubePing" -}}
+{{- if not (has $discovery (list "dnsPing" "kubePing" "tcpPing")) -}}
+{{- fail (printf "cluster.jgroups.discovery must be dnsPing, kubePing or tcpPing, not %q" $discovery) -}}
+{{- end -}}
+{{- $discovery -}}
+{{- end -}}
+
+{{/*
+Name of the JGroups channel: XWiki reads its configuration from
+WEB-INF/observation/remote/jgroups/<channel>.xml. Naming it after the discovery keeps the channel of existing
+KUBE_PING clusters unchanged and tells in the logs which discovery a node uses.
+*/}}
+{{- define "xwiki.jgroups.channel" -}}
+{{- include "xwiki.jgroups.discovery" . | lower -}}
+{{- end -}}
+
+{{/*
+Whether the cluster needs the headless Service: DNS_PING queries its records, and TCPPING reaches the pods by the
+names it gives them. KUBE_PING lists the pods through the Kubernetes API instead.
+*/}}
+{{- define "xwiki.jgroups.headlessService.enabled" -}}
+{{- if and .Values.cluster.enabled (ne (include "xwiki.jgroups.discovery" .) "kubePing") -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+Name of the headless Service used for the JGroups discovery.
+*/}}
+{{- define "xwiki.jgroups.headlessService.name" -}}
+{{- $default := printf "%s-headless" (include "xwiki.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- default $default .Values.cluster.jgroups.headlessServiceName -}}
+{{- end -}}
+
+{{/*
+Fully qualified name of the headless Service. DNS_PING queries the DNS server directly, without the search domains
+of the pod, so the name has to be complete.
+*/}}
+{{- define "xwiki.jgroups.headlessService.fqdn" -}}
+{{- $domain := .Values.cluster.jgroups.clusterDomain | default "cluster.local" -}}
+{{- printf "%s.%s.svc.%s" (include "xwiki.jgroups.headlessService.name" .) .Release.Namespace $domain -}}
+{{- end -}}
+
+{{/*
+TCPPING members: the configured list, or one entry per StatefulSet pod.
+*/}}
+{{- define "xwiki.jgroups.tcpPing.initialHosts" -}}
+{{- if .Values.cluster.jgroups.tcp_ping.initialHosts -}}
+{{- join "," .Values.cluster.jgroups.tcp_ping.initialHosts -}}
+{{- else -}}
+{{- $fullName := include "xwiki.fullname" . -}}
+{{- $service := include "xwiki.jgroups.headlessService.fqdn" . -}}
+{{- $hosts := list -}}
+{{- range $index := until (int .Values.cluster.replicas) -}}
+{{- $hosts = append $hosts (printf "%s-%d.%s[%v]" $fullName $index $service $.Values.cluster.jgroups.port) -}}
+{{- end -}}
+{{- join "," $hosts -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+JGroups channel configuration. Only the discovery protocol depends on cluster.jgroups.discovery. It needs JGroups 5:
+JGroups 4 rejects the bundler.max_size, diag.enabled and use_virtual_threads attributes of TCP.
+*/}}
+{{- define "xwiki.jgroups.config" -}}
+{{- $discovery := include "xwiki.jgroups.discovery" . -}}
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xmlns="urn:org:jgroups"
+        xsi:schemaLocation="urn:org:jgroups http://www.jgroups.org/schema/jgroups.xsd">
+    <TCP external_addr="${JGROUPS_EXTERNAL_ADDR:match-interface:eth0}"
+      bind_addr="site_local,match-interface:eth0"
+      bind_port="{{ .Values.cluster.jgroups.port }}"
+      port_range="0"
+      recv_buf_size="${tcp.recv_buf_size:512k}"
+      send_buf_size="${tcp.send_buf_size:512k}"
+      bundler.max_size="64K"
+      diag.enabled="true"
+      thread_naming_pattern="cl"
+      sock_conn_timeout="300"
+
+      use_virtual_threads="${use_fibers:false}"
+      thread_pool.min_threads="0"
+      thread_pool.max_threads="20"
+      thread_pool.keep_alive_time="30000" />
+
+    {{- if eq $discovery "kubePing" }}
+
+    <org.jgroups.protocols.kubernetes.KUBE_PING
+        port_range="1"
+        namespace="{{ .Release.Namespace }}"
+        labels="app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/name={{ include "xwiki.name" . }}"
+    />
+    {{- else if eq $discovery "dnsPing" }}
+
+    <dns.DNS_PING dns_query="{{ include "xwiki.jgroups.headlessService.fqdn" . }}"
+        dns_record_type="A" />
+    {{- else }}
+
+    <TCPPING initial_hosts="${jgroups.tcpping.initial_hosts:{{ include "xwiki.jgroups.tcpPing.initialHosts" . }}}"
+        port_range="0" />
+    {{- end }}
+
+    <MERGE3  min_interval="10000"
+            max_interval="30000"/>
+    <FD_SOCK/>
+    <FD_ALL timeout="9000" interval="3000" />
+    <VERIFY_SUSPECT timeout="1500"  />
+    <BARRIER />
+    <pbcast.NAKACK2 use_mcast_xmit="false"
+                  discard_delivered_msgs="true"/>
+    <UNICAST3 />
+    <pbcast.STABLE desired_avg_gossip="50000"
+                  max_bytes="4M"/>
+    <pbcast.GMS print_local_addr="true" join_timeout="3000"/>
+    <UFC max_credits="2M"
+        min_threshold="0.4"/>
+    <MFC max_credits="2M"
+        min_threshold="0.4"/>
+    <FRAG2 frag_size="60K"  />
+    <pbcast.STATE_TRANSFER/>
+</config>
+{{- end -}}
+
+{{/*
+Warnings about settings that are accepted but cannot give a properly working XWiki, one per line. They are shown in the
+notes of the release and in the log of the XWiki container, since GitOps tools do not show the notes.
+They are printed by a shell script, between single quotes: don't use that character.
+*/}}
+{{- define "xwiki.warnings" -}}
+{{- $warnings := list -}}
+{{- $configs := .Values.customConfigs | default dict -}}
+{{- $properties := get $configs "xwiki.properties" | default dict -}}
+{{- if .Values.autoscaling.enabled -}}
+{{- $warnings = append $warnings "autoscaling.enabled=true is not supported. Set a fixed number of nodes with cluster.replicas." -}}
+{{- end -}}
+{{- if .Values.cluster.enabled -}}
+{{- $warnings = append $warnings "XWiki clustering is experimental in this chart (1.x). Test your setup before relying on it." -}}
+{{- if not (or .Values.solr.enabled (eq (toString (get $properties "solr.type")) "remote")) -}}
+{{- $warnings = append $warnings "The cluster uses the embedded Solr (solr.enabled=false): each node keeps its own notifications, activity stream and ratings." -}}
+{{- end -}}
+{{- if and .Values.ingress.enabled (ne (toString (get (.Values.ingress.annotations | default dict) "nginx.ingress.kubernetes.io/affinity")) "cookie") -}}
+{{- $warnings = append $warnings "The Ingress does not set the cookie affinity of ingress-nginx. Make sure that your ingress controller sends each visitor to the same XWiki node." -}}
+{{- end -}}
+{{- if and .Values.workloadStateful .Values.persistence.enabled .Values.persistence.perPodVolumes -}}
+{{- if not (or (get $properties "store.file.directory") (eq (toString (get $properties "store.blobStoreType")) "s3")) -}}
+{{- $warnings = append $warnings "persistence.perPodVolumes=true without a shared attachment store (store.file.directory or S3) in customConfigs: each node only has the attachments uploaded to it." -}}
+{{- end -}}
+{{- end -}}
+{{- else if gt (int .Values.cluster.replicas) 1 -}}
+{{- $warnings = append $warnings "cluster.replicas is above 1 but cluster.enabled=false: the nodes do not tell each other about their changes and show outdated content." -}}
+{{- end -}}
+{{- if .Values.podDisruptionBudget.enabled -}}
+{{- $minAvailable := toString .Values.podDisruptionBudget.minAvailable -}}
+{{- if or (eq $minAvailable "100%") (and (regexMatch "^[0-9]+$" $minAvailable) (ge (int $minAvailable) (int .Values.cluster.replicas)) (gt (int $minAvailable) 0)) -}}
+{{- $warnings = append $warnings "podDisruptionBudget.minAvailable is not below cluster.replicas: draining a Kubernetes node that runs XWiki is blocked." -}}
+{{- end -}}
+{{- end -}}
+{{- join "\n" $warnings -}}
 {{- end -}}
 
 {{/*
