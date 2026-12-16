@@ -3,6 +3,6 @@ should set values properly:
     maxUnavailable: 2
     minAvailable: 1
     selector:
-      app.kubernetes.io/instance: release
-      app.kubernetes.io/name: xwiki
-      matchLabels: null
+      matchLabels:
+        app.kubernetes.io/instance: release
+        app.kubernetes.io/name: xwiki
