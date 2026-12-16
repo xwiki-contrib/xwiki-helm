@@ -1,6 +1,6 @@
 {{- if .Values.podDisruptionBudget.enabled }}
 {{- $fullName := include "xwiki.fullname" . -}}
-apiVersion: policy/v1beta1
+apiVersion: {{ include "common.capabilities.policy.apiVersion" . }}
 kind: PodDisruptionBudget
 metadata:
   name: {{ $fullName }}
@@ -19,5 +19,5 @@ spec:
   {{- end }}
   selector:
     matchLabels:
-      {{- include "xwiki.selectorLabels" . | nindent 4 }}
+      {{- include "xwiki.selectorLabels" . | nindent 6 }}
 {{- end }}
