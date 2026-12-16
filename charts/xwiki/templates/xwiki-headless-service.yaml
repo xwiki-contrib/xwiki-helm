@@ -1,0 +1,24 @@
+{{- if include "xwiki.jgroups.headlessService.enabled" . }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "xwiki.jgroups.headlessService.name" . }}
+  labels:
+    {{- include "xwiki.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  clusterIP: None
+  # The cluster members have to find each other while XWiki starts, before the pods are ready.
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "xwiki.selectorLabels" . | nindent 4 }}
+  ports:
+    # The "tcp-" prefix tells service meshes such as Istio which protocol the port uses.
+    - name: tcp-jgroups
+      port: {{ .Values.cluster.jgroups.port }}
+      targetPort: jgroups
+      protocol: TCP
+{{- end }}

@@ -635,3 +635,131 @@ Extra user-defined init containers.
 {{- end }}
 {{- end }}
 {{- end -}}
+
+
+{{/*
+JGroups discovery used by the XWiki cluster: dnsPing, kubePing or tcpPing.
+*/}}
+{{- define "xwiki.jgroups.discovery" -}}
+{{- $discovery := .Values.cluster.jgroups.discovery | default "kubePing" -}}
+{{- if not (has $discovery (list "dnsPing" "kubePing" "tcpPing")) -}}
+{{- fail (printf "cluster.jgroups.discovery must be dnsPing, kubePing or tcpPing, not %q" $discovery) -}}
+{{- end -}}
+{{- $discovery -}}
+{{- end -}}
+
+{{/*
+Name of the JGroups channel: XWiki reads its configuration from
+WEB-INF/observation/remote/jgroups/<channel>.xml. Naming it after the discovery keeps the channel of existing
+KUBE_PING clusters unchanged and tells in the logs which discovery a node uses.
+*/}}
+{{- define "xwiki.jgroups.channel" -}}
+{{- include "xwiki.jgroups.discovery" . | lower -}}
+{{- end -}}
+
+{{/*
+Whether the cluster needs the headless Service: DNS_PING queries its records, and TCPPING reaches the pods by the
+names it gives them. KUBE_PING lists the pods through the Kubernetes API instead.
+*/}}
+{{- define "xwiki.jgroups.headlessService.enabled" -}}
+{{- if and .Values.cluster.enabled (ne (include "xwiki.jgroups.discovery" .) "kubePing") -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+Name of the headless Service used for the JGroups discovery.
+*/}}
+{{- define "xwiki.jgroups.headlessService.name" -}}
+{{- $default := printf "%s-headless" (include "xwiki.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- default $default .Values.cluster.jgroups.headlessServiceName -}}
+{{- end -}}
+
+{{/*
+Fully qualified name of the headless Service. DNS_PING queries the DNS server directly, without the search domains
+of the pod, so the name has to be complete.
+*/}}
+{{- define "xwiki.jgroups.headlessService.fqdn" -}}
+{{- $domain := .Values.cluster.jgroups.clusterDomain | default "cluster.local" -}}
+{{- printf "%s.%s.svc.%s" (include "xwiki.jgroups.headlessService.name" .) .Release.Namespace $domain -}}
+{{- end -}}
+
+{{/*
+TCPPING members: the configured list, or one entry per StatefulSet pod.
+*/}}
+{{- define "xwiki.jgroups.tcpPing.initialHosts" -}}
+{{- if .Values.cluster.jgroups.tcp_ping.initialHosts -}}
+{{- join "," .Values.cluster.jgroups.tcp_ping.initialHosts -}}
+{{- else -}}
+{{- $fullName := include "xwiki.fullname" . -}}
+{{- $service := include "xwiki.jgroups.headlessService.fqdn" . -}}
+{{- $hosts := list -}}
+{{- range $index := until (int .Values.cluster.replicas) -}}
+{{- $hosts = append $hosts (printf "%s-%d.%s[%v]" $fullName $index $service $.Values.cluster.jgroups.port) -}}
+{{- end -}}
+{{- join "," $hosts -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+JGroups channel configuration. Only the discovery protocol depends on cluster.jgroups.discovery. It needs JGroups 5:
+JGroups 4 rejects the bundler.max_size, diag.enabled and use_virtual_threads attributes of TCP.
+*/}}
+{{- define "xwiki.jgroups.config" -}}
+{{- $discovery := include "xwiki.jgroups.discovery" . -}}
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xmlns="urn:org:jgroups"
+        xsi:schemaLocation="urn:org:jgroups http://www.jgroups.org/schema/jgroups.xsd">
+    <TCP external_addr="${JGROUPS_EXTERNAL_ADDR:match-interface:eth0}"
+      bind_addr="site_local,match-interface:eth0"
+      bind_port="{{ .Values.cluster.jgroups.port }}"
+      port_range="0"
+      recv_buf_size="${tcp.recv_buf_size:512k}"
+      send_buf_size="${tcp.send_buf_size:512k}"
+      bundler.max_size="64K"
+      diag.enabled="true"
+      thread_naming_pattern="cl"
+      sock_conn_timeout="300"
+
+      use_virtual_threads="${use_fibers:false}"
+      thread_pool.min_threads="0"
+      thread_pool.max_threads="20"
+      thread_pool.keep_alive_time="30000" />
+
+    {{- if eq $discovery "kubePing" }}
+
+    <org.jgroups.protocols.kubernetes.KUBE_PING
+        port_range="1"
+        namespace="{{ .Release.Namespace }}"
+        labels="app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/name={{ include "common.names.name" . }}"
+    />
+    {{- else if eq $discovery "dnsPing" }}
+
+    <dns.DNS_PING dns_query="{{ include "xwiki.jgroups.headlessService.fqdn" . }}"
+        dns_record_type="A" />
+    {{- else }}
+
+    <TCPPING initial_hosts="${jgroups.tcpping.initial_hosts:{{ include "xwiki.jgroups.tcpPing.initialHosts" . }}}"
+        port_range="0" />
+    {{- end }}
+
+    <MERGE3  min_interval="10000"
+            max_interval="30000"/>
+    <FD_SOCK/>
+    <FD_ALL timeout="9000" interval="3000" />
+    <VERIFY_SUSPECT timeout="1500"  />
+    <BARRIER />
+    <pbcast.NAKACK2 use_mcast_xmit="false"
+                  discard_delivered_msgs="true"/>
+    <UNICAST3 />
+    <pbcast.STABLE desired_avg_gossip="50000"
+                  max_bytes="4M"/>
+    <pbcast.GMS print_local_addr="true" join_timeout="3000"/>
+    <UFC max_credits="2M"
+        min_threshold="0.4"/>
+    <MFC max_credits="2M"
+        min_threshold="0.4"/>
+    <FRAG2 frag_size="60K"  />
+    <pbcast.STATE_TRANSFER/>
+</config>
+{{- end -}}

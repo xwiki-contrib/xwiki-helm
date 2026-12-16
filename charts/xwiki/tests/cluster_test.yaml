@@ -1,0 +1,146 @@
+suite: test cluster
+templates:
+  - xwiki.yaml
+  - configmaps.yaml
+  - initialization-configmaps.yaml
+  - initialization-secrets.yaml
+  - xwiki-headless-service.yaml
+  - xwiki-sa.yaml
+release:
+  name: release
+  namespace: ns
+set:
+  cluster.enabled: true
+  cluster.replicas: 2
+tests:
+  - it: should use KUBE_PING by default
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: xwiki-headless-service.yaml
+      - matchRegex:
+          path: data["kubeping.xml"]
+          pattern: <org\.jgroups\.protocols\.kubernetes\.KUBE_PING\s+port_range="1"\s+namespace="ns"
+        template: initialization-configmaps.yaml
+        documentIndex: 0
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: curl -L "\${KUBEPING_URL}"
+        template: initialization-secrets.yaml
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: '"observation\.remote\.channels" "kubeping"'
+        template: initialization-secrets.yaml
+      - containsDocument:
+          kind: RoleBinding
+          apiVersion: rbac.authorization.k8s.io/v1
+          any: true
+        template: xwiki-sa.yaml
+      - equal:
+          path: spec.serviceName
+          value: release-xwiki
+        template: xwiki.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+  - it: should support DNS_PING
+    set:
+      cluster.jgroups.discovery: dnsPing
+    asserts:
+      - equal:
+          path: metadata.name
+          value: release-xwiki-headless
+        template: xwiki-headless-service.yaml
+      - equal:
+          path: spec.clusterIP
+          value: None
+        template: xwiki-headless-service.yaml
+      - equal:
+          path: spec.publishNotReadyAddresses
+          value: true
+        template: xwiki-headless-service.yaml
+      - matchRegex:
+          path: data["dnsping.xml"]
+          pattern: <dns\.DNS_PING dns_query="release-xwiki-headless\.ns\.svc\.cluster\.local"
+        template: initialization-configmaps.yaml
+        documentIndex: 0
+      - notMatchRegex:
+          path: stringData["entrypoint"]
+          pattern: KUBEPING
+        template: initialization-secrets.yaml
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: '"observation\.remote\.channels" "dnsping"'
+        template: initialization-secrets.yaml
+      - hasDocuments:
+          count: 1
+        template: xwiki-sa.yaml
+      - equal:
+          path: spec.serviceName
+          value: release-xwiki
+        template: xwiki.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+  - it: should support TCPPING with the pods of the StatefulSet
+    set:
+      cluster.jgroups.discovery: tcpPing
+    asserts:
+      - equal:
+          path: metadata.name
+          value: release-xwiki-headless
+        template: xwiki-headless-service.yaml
+      - equal:
+          path: spec.serviceName
+          value: release-xwiki-headless
+        template: xwiki.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+      - matchRegex:
+          path: data["tcpping.xml"]
+          pattern: initial_hosts:release-xwiki-0\.release-xwiki-headless\.ns\.svc\.cluster\.local\[7800\],release-xwiki-1\.release-xwiki-headless\.ns\.svc\.cluster\.local\[7800\]}"
+        template: initialization-configmaps.yaml
+        documentIndex: 0
+      - hasDocuments:
+          count: 1
+        template: xwiki-sa.yaml
+  - it: should support custom names and members
+    set:
+      cluster.jgroups.discovery: tcpPing
+      cluster.jgroups.headlessServiceName: my-service
+      cluster.jgroups.tcp_ping.initialHosts:
+        - "a[7800]"
+        - "b[7800]"
+    asserts:
+      - equal:
+          path: metadata.name
+          value: my-service
+        template: xwiki-headless-service.yaml
+      - equal:
+          path: spec.serviceName
+          value: my-service
+        template: xwiki.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+      - matchRegex:
+          path: data["tcpping.xml"]
+          pattern: initial_hosts:a\[7800\],b\[7800\]}"
+        template: initialization-configmaps.yaml
+        documentIndex: 0
+  - it: should reject TCPPING without a StatefulSet
+    set:
+      cluster.jgroups.discovery: tcpPing
+      workloadStateful: false
+    asserts:
+      - failedTemplate:
+          errorPattern: tcpPing requires workloadStateful=true
+        template: xwiki.yaml
+  - it: should reject an unknown discovery
+    set:
+      cluster.jgroups.discovery: other
+    asserts:
+      - failedTemplate:
+          errorPattern: must be dnsPing, kubePing or tcpPing, not "other"
+        template: xwiki.yaml
