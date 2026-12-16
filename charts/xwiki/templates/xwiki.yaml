@@ -35,7 +35,7 @@ spec:
       labels:
         {{- include "xwiki.labels" . | nindent 8 }}
     spec:
-      serviceAccountName: {{ $fullName }}-sa
+      serviceAccountName: {{ include "xwiki.serviceAccountName" . }}
       initContainers:
         {{- include "xwiki.initSupportReadonly" . | nindent 8 }}
         {{- include "xwiki.initContainersSecrets" . | nindent 8 }}

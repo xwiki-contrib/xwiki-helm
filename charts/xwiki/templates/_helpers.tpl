@@ -51,7 +51,7 @@ Create the name of the service account to use
 */}}
 {{- define "xwiki.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create }}
-{{- default (include "xwiki.fullname" .) .Values.serviceAccount.name }}
+{{- default (printf "%s-sa" (include "xwiki.fullname" .)) .Values.serviceAccount.name }}
 {{- else }}
 {{- default "default" .Values.serviceAccount.name }}
 {{- end }}

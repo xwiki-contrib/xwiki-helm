@@ -37,6 +37,10 @@ service:
   # Reference: https://kubernetes.io/docs/reference/networking/virtual-ips/#session-affinity
   sessionAffinity: ClientIP
 serviceAccount:
+  # Create the ServiceAccount of the XWiki pods. When false, the pods use the existing one given in "name".
+  create: true
+  # Defaults to <fullname>-sa, or to the "default" ServiceAccount of the namespace when "create" is false.
+  name: ""
   annotations: {}
 resources: {}
 #  limits:
