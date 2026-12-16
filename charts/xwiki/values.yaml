@@ -2,8 +2,11 @@
 # This is a YAML-formatted file.
 # Declare variables to be passed into your templates.
 
+# A cluster needs workloadStateful: true, and either solr.enabled: true or an external Solr (solr.type set to remote in
+# customConfigs). The settings that cannot give a working cluster are rejected.
 cluster:
   enabled: false
+  # Number of XWiki nodes, only above 1 with a cluster
   replicas: 1
   # All the nodes use the same xwiki.authentication.validationKey and xwiki.authentication.encryptionKey (xwiki.cfg), so
   # that the users stay logged in when they reach another node. They are read from a Secret, except the ones set in
@@ -24,7 +27,7 @@ cluster:
     # - kubePing: KUBE_PING lists the pods through the Kubernetes API. It downloads the jgroups-kubernetes jar
     #   (kube_ping.url) and creates a Role and a RoleBinding to read the pods.
     # - tcpPing: TCPPING contacts a static list of members, for networks where DNS_PING queries are not answered
-    #   properly. Requires workloadStateful: true.
+    #   properly.
     # Switching an existing cluster to another discovery splits it in two until all its pods are restarted. The 1.x
     # versions of the chart use kubePing by default: set it to keep the cluster together while upgrading from them.
     discovery: dnsPing
@@ -638,6 +641,8 @@ hostAliases: []
 # Allow to disable configurations files in data directory.
 # By default, helm will copy configuration files from image to have always
 # most up-to-date configuration files.
+# Required with cluster.enabled=true: with false, each node would use the old configuration files of its volume
+# instead of the cluster settings.
 overrideDataConfigs: true
 
 # Custom configuration files for xwiki
@@ -775,34 +780,9 @@ logback:
 #    <logger name="org.xwiki" level="debug"/>
 #    <logger name="com.xwiki" level="debug"/>
 
-# Enable Autoscaling for the xwiki deployment/statefullSet:
-# https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/
-# Autoscaling XWiki is not supported: set a fixed number of nodes with cluster.replicas.
+# Autoscaling XWiki is not supported, true is rejected: set a fixed number of nodes with cluster.replicas.
 autoscaling:
   enabled: false
-  minReplicas: 1
-  maxReplicas: 3
-  # Custom metrics to trigger the Autoscaling
-  # https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/#autoscaling-on-multiple-metrics-and-custom-metrics
-  metrics: {}
-  # - type: Resource
-  #   resource:
-  #     name: cpu
-  #     target:
-  #       type: Utilization
-  #       averageUtilization: 50
-  status: {}
-  # observedGeneration: 1
-  # lastScaleTime: <some-time>
-  # currentReplicas: 1
-  # desiredReplicas: 1
-  # currentMetrics:
-  # - type: Resource
-  #   resource:
-  #     name: cpu
-  #     current:
-  #       averageUtilization: 0
-  #       averageValue: 0
 
 # Ref: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
 probes:

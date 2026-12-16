@@ -1,0 +1,111 @@
+suite: test validate
+templates:
+  - validate.yaml
+tests:
+  - it: should accept the default values
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should accept a cluster with the Solr of the chart
+    set: &cluster
+      cluster.enabled: true
+      cluster.replicas: 2
+      solr.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should accept a cluster with an external Solr
+    set:
+      <<: *cluster
+      solr.enabled: false
+      customConfigs:
+        xwiki.properties:
+          solr.type: remote
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should accept a Deployment with one node
+    set:
+      workloadStateful: false
+      persistence.existingClaim: my-claim
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should reject a cluster that keeps the configuration files of the volumes
+    set:
+      <<: *cluster
+      overrideDataConfigs: false
+    asserts:
+      - failedTemplate:
+          errorPattern: overrideDataConfigs=false is not supported with cluster\.enabled=true:.+ Set overrideDataConfig
+  - it: should accept the configuration files of the volumes without a cluster
+    set:
+      overrideDataConfigs: false
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should reject a cluster with the embedded Solr
+    set:
+      <<: *cluster
+      solr.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: cluster\.enabled=true is not supported with the embedded Solr:.+ Set solr\.enabled=true
+  - it: should reject a cluster with the embedded Solr set in customConfigs
+    set:
+      <<: *cluster
+      solr.enabled: false
+      customConfigs:
+        xwiki.properties:
+          solr.type: embedded
+    asserts:
+      - failedTemplate:
+          errorPattern: cluster\.enabled=true is not supported with the embedded Solr
+  - it: should reject a cluster without a StatefulSet
+    set:
+      <<: *cluster
+      workloadStateful: false
+    asserts:
+      - failedTemplate:
+          errorPattern: cluster\.enabled=true is not supported with workloadStateful=false:.+ Set workloadStateful=true
+  - it: should reject perPodVolumes=false
+    set:
+      <<: *cluster
+      persistence.perPodVolumes: false
+    asserts:
+      - failedTemplate:
+          errorPattern: persistence\.perPodVolumes=false is not supported with cluster\.enabled=true
+  - it: should reject an existing claim for the whole permanent directory of a cluster
+    set:
+      <<: *cluster
+      persistence.existingClaim: my-claim
+    asserts:
+      - failedTemplate:
+          errorPattern: Use persistence\.shared\.existingClaim
+  - it: should reject a custom volume for the whole permanent directory of a cluster
+    set:
+      <<: *cluster
+      persistence.customVolume.nfs.server: server
+    asserts:
+      - failedTemplate:
+          errorPattern: or persistence\.shared\.customVolume
+  - it: should reject several nodes without cluster
+    set:
+      cluster.replicas: 2
+    asserts:
+      - failedTemplate:
+          errorPattern: cluster\.replicas above 1 is not supported with cluster\.enabled=false:.+ Set cluster\.enabled
+  - it: should reject the autoscaling
+    set:
+      autoscaling.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: autoscaling\.enabled=true is not supported:.+ Set autoscaling\.enabled=false
+  - it: should report all the settings to change at once
+    set:
+      cluster.enabled: true
+      workloadStateful: false
+      autoscaling.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: (?s)workloadStateful=false.+embedded Solr.+autoscaling\.enabled=true

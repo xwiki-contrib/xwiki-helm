@@ -153,27 +153,6 @@ Name of the claim mounted by all the pods of XWiki, empty when there is none
 {{- end }}
 
 {{/*
-Rejects the persistence settings that would share the whole permanent directory between the XWiki cluster nodes
-*/}}
-{{- define "xwiki.persistence.validate" -}}
-{{- if .Values.cluster.enabled -}}
-{{- if not .Values.workloadStateful -}}
-{{- fail (print "cluster.enabled=true requires workloadStateful=true: only a StatefulSet can give each XWiki cluster "
-  "node its own volume") -}}
-{{- end -}}
-{{- if eq (toString (get .Values.persistence "perPodVolumes")) "false" -}}
-{{- fail (print "persistence.perPodVolumes=false is not supported: each XWiki cluster node has its own volume and "
-  "shares only the attachments, see persistence.shared. Remove persistence.perPodVolumes") -}}
-{{- end -}}
-{{- if and .Values.persistence.enabled (or .Values.persistence.existingClaim .Values.persistence.customVolume) -}}
-{{- fail (print "persistence.existingClaim and persistence.customVolume would share the whole permanent directory "
-  "between the XWiki cluster nodes. Use persistence.shared.existingClaim or persistence.shared.customVolume to share "
-  "only the attachments") -}}
-{{- end -}}
-{{- end -}}
-{{- end }}
-
-{{/*
 Directory of the attachments, of the deleted attachments and of the deleted documents, the default one of XWiki
 */}}
 {{- define "xwiki.attachments.directory" -}}
@@ -1141,25 +1120,62 @@ JGroups 4 rejects the bundler.max_size, diag.enabled and use_virtual_threads att
 {{- end -}}
 
 {{/*
+Rejects the settings that cannot give a working XWiki: all the messages are shown at once. They have the same form:
+"<settings> is not supported: <reason>. <what to change>."
+*/}}
+{{- define "xwiki.validate" -}}
+{{- $errors := list -}}
+{{- if .Values.cluster.enabled -}}
+{{- if not .Values.workloadStateful -}}
+{{- $errors = append $errors (print "cluster.enabled=true is not supported with workloadStateful=false: only a "
+  "StatefulSet can give each XWiki cluster node its own volume. Set workloadStateful=true.") -}}
+{{- end -}}
+{{- $properties := get (.Values.customConfigs | default dict) "xwiki.properties" | default dict -}}
+{{- if not (or .Values.solr.enabled (eq (toString (get $properties "solr.type")) "remote")) -}}
+{{- $errors = append $errors (print "cluster.enabled=true is not supported with the embedded Solr: each XWiki cluster "
+  "node would keep its own notifications, activity stream and ratings. Set solr.enabled=true, or set solr.type to "
+  "remote and solr.remote.baseURL in customConfigs (xwiki.properties) to use an external Solr.") -}}
+{{- end -}}
+{{- if not .Values.overrideDataConfigs -}}
+{{- $errors = append $errors (print "overrideDataConfigs=false is not supported with cluster.enabled=true: each XWiki "
+  "cluster node would use the old configuration files of its volume instead of the cluster settings. Set "
+  "overrideDataConfigs=true.") -}}
+{{- end -}}
+{{- if eq (toString (get .Values.persistence "perPodVolumes")) "false" -}}
+{{- $errors = append $errors (print "persistence.perPodVolumes=false is not supported with cluster.enabled=true: each "
+  "XWiki cluster node has its own volume and shares only the attachments. Remove persistence.perPodVolumes, and see "
+  "persistence.shared.") -}}
+{{- end -}}
+{{- if and .Values.persistence.enabled (or .Values.persistence.existingClaim .Values.persistence.customVolume) -}}
+{{- $errors = append $errors (print "persistence.existingClaim or persistence.customVolume is not supported with "
+  "cluster.enabled=true: the XWiki cluster nodes would share the whole permanent directory. Use "
+  "persistence.shared.existingClaim or persistence.shared.customVolume to share only the attachments.") -}}
+{{- end -}}
+{{- else if gt (int .Values.cluster.replicas) 1 -}}
+{{- $errors = append $errors (print "cluster.replicas above 1 is not supported with cluster.enabled=false: the XWiki "
+  "nodes would not tell each other about their changes and would show outdated content. Set cluster.enabled=true, or "
+  "cluster.replicas=1.") -}}
+{{- end -}}
+{{- if .Values.autoscaling.enabled -}}
+{{- $errors = append $errors (print "autoscaling.enabled=true is not supported: the number of XWiki nodes cannot "
+  "follow the load. Set autoscaling.enabled=false, and a fixed number of nodes with cluster.replicas.") -}}
+{{- end -}}
+{{- if $errors -}}
+{{- fail (printf "\n%s" (join "\n" $errors)) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Warnings about settings that are accepted but cannot give a properly working XWiki, one per line. They are shown in the
 notes of the release and in the log of the XWiki container, since GitOps tools do not show the notes.
 They are printed by a shell script, between single quotes: don't use that character.
 */}}
 {{- define "xwiki.warnings" -}}
 {{- $warnings := list -}}
-{{- $configs := .Values.customConfigs | default dict -}}
-{{- $properties := get $configs "xwiki.properties" | default dict -}}
-{{- if .Values.autoscaling.enabled -}}
-{{- $warnings = append $warnings "autoscaling.enabled=true is not supported. Set a fixed number of nodes with cluster.replicas." -}}
-{{- end -}}
 {{- if .Values.cluster.enabled -}}
-{{- $warnings = append $warnings "XWiki clustering is experimental in this chart (1.x). Test your setup before relying on it." -}}
 {{- if not (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+" (toString .Values.image.tag)) -}}
 {{- $message := "image.tag is not a full version (e.g. 18.4.5-postgres-tomcat)" -}}
 {{- $warnings = append $warnings (printf "%s: the cluster nodes can run different versions of XWiki." $message) -}}
-{{- end -}}
-{{- if not (or .Values.solr.enabled (eq (toString (get $properties "solr.type")) "remote")) -}}
-{{- $warnings = append $warnings "The cluster uses the embedded Solr (solr.enabled=false): each node keeps its own notifications, activity stream and ratings." -}}
 {{- end -}}
 {{- if and .Values.ingress.enabled (ne (toString (get (.Values.ingress.annotations | default dict) "nginx.ingress.kubernetes.io/affinity")) "cookie") -}}
 {{- $warnings = append $warnings "The Ingress does not set the cookie affinity of ingress-nginx. Make sure that your ingress controller sends each visitor to the same XWiki node." -}}
@@ -1167,8 +1183,6 @@ They are printed by a shell script, between single quotes: don't use that charac
 {{- if not (or .Values.persistence.enabled (include "xwiki.attachments.isConfigured" .)) -}}
 {{- $warnings = append $warnings "persistence.enabled=false without a shared attachment store (store.file.directory or S3) in customConfigs: each node only has the attachments uploaded to it." -}}
 {{- end -}}
-{{- else if gt (int .Values.cluster.replicas) 1 -}}
-{{- $warnings = append $warnings "cluster.replicas is above 1 but cluster.enabled=false: the nodes do not tell each other about their changes and show outdated content." -}}
 {{- end -}}
 {{- if .Values.podDisruptionBudget.enabled -}}
 {{- $minAvailable := toString .Values.podDisruptionBudget.minAvailable -}}

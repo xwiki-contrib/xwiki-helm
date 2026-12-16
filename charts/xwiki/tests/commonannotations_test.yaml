@@ -5,7 +5,6 @@ templates:
   - database-secret.yaml
   - database-service.yaml
   - database-statefulset.yaml
-  - hpa.yaml
   - initialization-configmaps.yaml
   - initialization-secrets.yaml
   - istio-certificate.yaml
@@ -21,7 +20,6 @@ tests:
       commonAnnotations:
         first: a
         second: b
-      autoscaling.enabled: true
       istio.enabled: true
       istio.gateway.enabled: true
       istio.tls.enabled: true

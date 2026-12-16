@@ -23,8 +23,6 @@ spec:
   {{- else }}
   serviceName: {{ $fullName }}
   {{- end }}
-  {{- else if and .Values.cluster.enabled (eq (include "xwiki.jgroups.discovery" .) "tcpPing") }}
-  {{- fail "cluster.jgroups.discovery=tcpPing requires workloadStateful=true: TCPPING needs the stable pod names of a StatefulSet" }}
   {{- end }}
   selector:
     matchLabels:
@@ -243,7 +241,6 @@ spec:
         - name: cache
           emptyDir: {}
         {{- end }}
-  {{- include "xwiki.persistence.validate" . }}
         {{- if include "xwiki.persistence.shared" . }}
         - name: xwiki-shared
           {{- include "xwiki.persistence.sharedVolume" . | nindent 10 }}

@@ -14,6 +14,7 @@ release:
 set:
   cluster.enabled: true
   cluster.replicas: 2
+  solr.enabled: true
 tests:
   - it: should use DNS_PING by default
     asserts:
@@ -162,14 +163,6 @@ tests:
           pattern: initial_hosts:a\[7800\],b\[7800\]}"
         template: initialization-configmaps.yaml
         documentIndex: 0
-  - it: should reject TCPPING without a StatefulSet
-    set:
-      cluster.jgroups.discovery: tcpPing
-      workloadStateful: false
-    asserts:
-      - failedTemplate:
-          errorPattern: tcpPing requires workloadStateful=true
-        template: xwiki.yaml
   - it: should reject an unknown discovery
     set:
       cluster.jgroups.discovery: other
@@ -390,31 +383,3 @@ tests:
       - equal:
           path: spec.volumeClaimTemplates[0].metadata.name
           value: xwiki-data
-  - it: should reject perPodVolumes=false
-    template: xwiki.yaml
-    set:
-      persistence.perPodVolumes: false
-    asserts:
-      - failedTemplate:
-          errorPattern: perPodVolumes=false is not supported
-  - it: should reject an existing claim for the whole permanent directory
-    template: xwiki.yaml
-    set:
-      persistence.existingClaim: my-claim
-    asserts:
-      - failedTemplate:
-          errorPattern: Use persistence\.shared\.existingClaim
-  - it: should reject a custom volume for the whole permanent directory
-    template: xwiki.yaml
-    set:
-      persistence.customVolume.nfs.server: server
-    asserts:
-      - failedTemplate:
-          errorPattern: persistence\.shared\.customVolume
-  - it: should reject a cluster without a StatefulSet
-    template: xwiki.yaml
-    set:
-      workloadStateful: false
-    asserts:
-      - failedTemplate:
-          errorPattern: cluster\.enabled=true requires workloadStateful=true
