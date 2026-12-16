@@ -239,6 +239,45 @@ persistentVolumeClaim:
 {{- end }}
 
 {{/*
+Names of the authentication keys that the chart has to provide, separated by commas. All the nodes of a cluster need
+the same validationKey and encryptionKey, otherwise the login cookie created by a node is rejected by the others.
+A key set by the administrator in xwiki.cfg is left out: XWiki doesn't read these keys from xwiki.properties.
+Empty without cluster.
+*/}}
+{{- define "xwiki.authenticationKeys" -}}
+{{- $keys := list -}}
+{{- if .Values.cluster.enabled -}}
+{{- $configs := get (.Values.customConfigs | default dict) "xwiki.cfg" | default dict -}}
+{{- $secrets := get (.Values.customConfigsSecrets | default dict) "xwiki.cfg" | default dict -}}
+{{- range $key := list "validationKey" "encryptionKey" -}}
+{{- $property := printf "xwiki.authentication.%s" $key -}}
+{{- if not (or (get $configs $property) (get $secrets $property)) -}}
+{{- $keys = append $keys $key -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- join "," $keys -}}
+{{- end }}
+
+{{/*
+Name of the resources generating the authentication keys, and of the Secret that contains them
+*/}}
+{{- define "xwiki.authenticationKeys.fullname" -}}
+{{- printf "%s-authentication-keys" (include "xwiki.fullname" . | trunc 43 | trimSuffix "-") -}}
+{{- end }}
+
+{{/*
+Name of the Secret of the authentication keys: the one of the administrator, or the generated one
+*/}}
+{{- define "xwiki.authenticationKeys.secretName" -}}
+{{- with .Values.cluster.authenticationKeys.existingSecret -}}
+{{- tpl . $ -}}
+{{- else -}}
+{{- include "xwiki.authenticationKeys.fullname" . -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Create the name of the service account to use
 */}}
 {{- define "xwiki.serviceAccountName" -}}
@@ -1180,11 +1219,11 @@ app.kubernetes.io/component: migrations
 {{- end }}
 
 {{/*
-Annotations making a resource of the migrations a pre-upgrade hook
-Usage: {{ include "xwiki.migrations.hookAnnotations" (dict "weight" 0) }}
+Annotations making a resource a hook, pre-upgrade by default
+Usage: {{ include "xwiki.migrations.hookAnnotations" (dict "weight" 0 "hook" "pre-install,pre-upgrade") }}
 */}}
 {{- define "xwiki.migrations.hookAnnotations" -}}
-helm.sh/hook: pre-upgrade
+helm.sh/hook: {{ .hook | default "pre-upgrade" }}
 helm.sh/hook-weight: {{ .weight | quote }}
 helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 {{- end }}

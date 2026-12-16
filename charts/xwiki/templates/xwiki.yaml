@@ -145,6 +145,11 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             {{- include "xwiki.volumeMounts" . | nindent 12 }}
+            {{- if include "xwiki.authenticationKeys" . }}
+            - name: authentication-keys
+              mountPath: /authentication-keys
+              readOnly: true
+            {{- end }}
             {{- if .Values.containerSecurityContext.readOnlyRootFilesystem }}
             {{- if eq .Values.initContainers.supportReadonly.as "jetty" }}
             - name: jetty-logs
@@ -201,6 +206,17 @@ spec:
         - name: secretproperties
           secret:
             secretName: {{ .Values.propertiesSecret.name }}
+        {{- end }}
+        {{- with include "xwiki.authenticationKeys" . }}
+        - name: authentication-keys
+          secret:
+            secretName: {{ include "xwiki.authenticationKeys.secretName" $ }}
+            # The pod does not start without these keys
+            items:
+              {{- range splitList "," . }}
+              - key: {{ . }}
+                path: {{ . }}
+              {{- end }}
         {{- end }}
         - name: entrypoint
           emptyDir:

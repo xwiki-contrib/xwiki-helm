@@ -5,6 +5,17 @@
 cluster:
   enabled: false
   replicas: 1
+  # All the nodes use the same xwiki.authentication.validationKey and xwiki.authentication.encryptionKey (xwiki.cfg), so
+  # that the users stay logged in when they reach another node. They are read from a Secret, except the ones set in
+  # customConfigs or customConfigsSecrets.
+  authenticationKeys:
+    # Existing Secret with the keys "validationKey" and "encryptionKey", at least 8 random ASCII characters each (the
+    # generated ones have 32). Restart all the pods after changing it: the users have to log in again.
+    # By default, a job (a Helm hook, also run by Argo CD) generates the keys in the Secret
+    # <fullname>-authentication-keys. It never changes this Secret when it exists, and Helm doesn't manage it: it's kept
+    # by the upgrades and when the release is uninstalled. The job uses the image, the scheduling, the resources and the
+    # security contexts of "migrations".
+    existingSecret: ""
   jgroups:
     port: 7800
     # How the cluster nodes find each other:
@@ -555,8 +566,6 @@ persistence:
   # A cluster installed with a 1.x version of the chart shares everything in the "xwiki" claim: set existingClaim to
   # "xwiki" to keep its attachments. The upgrade copies the other data to the volume of each node.
   # To enable the cluster on an existing XWiki, first copy its attachments to the volume given here.
-  # Each node generates its own authentication keys: set the same xwiki.authentication.validationKey and
-  # xwiki.authentication.encryptionKey on all the nodes, in customConfigsSecrets (xwiki.cfg).
   # To move the attachments of a running cluster to S3, set existingClaim to the claim in use (<fullname>-shared by
   # default) in the upgrade that sets store.blobStoreType. XWiki moves them when it starts, if the bucket is still
   # empty. Use cluster.replicas: 1 in this upgrade, so that no other node adds attachments to the previous store
