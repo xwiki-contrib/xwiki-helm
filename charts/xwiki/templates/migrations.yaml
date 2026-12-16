@@ -7,6 +7,15 @@ kept for investigation otherwise).
 {{- $fullName := include "xwiki.migrations.fullname" . -}}
 {{- /* The volumes of the XWiki cluster nodes can only be filled from a volume that exists */ -}}
 {{- $fillsNodeVolumes := has (include "xwiki.persistence.shared" .) (list "existingClaim" "customVolume") -}}
+{{- $storageClass := dict -}}
+{{- if include "xwiki.persistence.createsClaim" . -}}
+{{- $storage := dict "persistence" .Values.persistence "global" .Values.global -}}
+{{- $storageClass = include "xwiki.storageClass" $storage | fromYaml -}}
+{{- end -}}
+{{- $solrSelector := list -}}
+{{- range $label, $value := include "solr.selectorLabels" . | fromYaml -}}
+{{- $solrSelector = append $solrSelector (printf "%s=%s" $label $value) -}}
+{{- end }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -143,10 +152,18 @@ spec:
               value: {{ .Values.cluster.enabled | quote }}
             - name: XWIKI_REPLICAS
               value: {{ .Values.cluster.replicas | quote }}
+            - name: XWIKI_CLAIM
+              value: {{ include "xwiki.persistence.claimName" . | quote }}
+            - name: XWIKI_CLAIM_STORAGE_CLASS
+              value: {{ $storageClass.storageClassName | default "" | quote }}
             - name: XWIKI_SHARED
               value: {{ include "xwiki.persistence.shared" . | quote }}
             - name: XWIKI_SHARED_CLAIM
               value: {{ include "xwiki.persistence.sharedClaimName" . | quote }}
+            - name: SOLR_FULLNAME
+              value: {{ ternary (include "solr.fullname" .) "" .Values.solr.enabled | quote }}
+            - name: SOLR_SELECTOR
+              value: {{ join "," $solrSelector | quote }}
             - name: SKIP
               value: {{ join " " .Values.migrations.skip | quote }}
             - name: STEP_TIMEOUT

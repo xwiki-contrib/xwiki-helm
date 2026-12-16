@@ -446,3 +446,65 @@ tests:
         documentSelector:
           path: kind
           value: ConfigMap
+  - it: should run with an external database when Solr is deployed by the chart
+    set:
+      mysql.enabled: false
+      solr.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SOLR_FULLNAME
+            value: release-xwiki-solr
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SOLR_SELECTOR
+            value: app.kubernetes.io/instance=release,app.kubernetes.io/name=solr
+        documentSelector: *job
+      - exists:
+          path: data["0005-solr-selector.sh"]
+        documentSelector: *configMap
+  - it: should run with an external database when XWiki is a Deployment
+    set:
+      mysql.enabled: false
+      workloadStateful: false
+      global.storageClass: fast
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_CLAIM
+            value: release-xwiki
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_CLAIM_STORAGE_CLASS
+            value: fast
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SOLR_FULLNAME
+            value: ""
+        documentSelector: *job
+  - it: should know the existing claim of XWiki
+    set:
+      workloadStateful: false
+      persistence.existingClaim: xwiki
+      global.storageClass: fast
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_CLAIM
+            value: xwiki
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_CLAIM_STORAGE_CLASS
+            value: ""
+        documentSelector: *job

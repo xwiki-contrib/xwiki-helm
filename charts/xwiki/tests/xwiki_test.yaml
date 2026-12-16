@@ -473,3 +473,34 @@ tests:
             name: CHECK_DB
             value: PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST -U $DB_USER -d $DB_DATABASE
         template: xwiki.yaml
+  - it: should name the claim of a Deployment after the release
+    release:
+      name: release
+    set:
+      workloadStateful: false
+      global.storageClass: fast
+      persistence.storageClass: slow
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: xwiki-data
+            persistentVolumeClaim:
+              claimName: release-xwiki
+        template: xwiki.yaml
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: release-xwiki
+        template: xwiki.yaml
+        documentIndex: 1
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+        template: xwiki.yaml
+        documentIndex: 1
+      - equal:
+          path: spec.storageClassName
+          value: fast
+        template: xwiki.yaml
+        documentIndex: 1

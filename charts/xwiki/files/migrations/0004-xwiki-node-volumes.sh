@@ -9,6 +9,8 @@
 # The old workload is scaled down to 0 and only deleted at the end, so an interrupted migration is completed by the next
 # run, and the previous release can still be restored. A claim is annotated until the end of the migration: without
 # this annotation its volume belongs to a node already in use, and the migration never writes in it.
+# The claim "xwiki" was also the one of a Deployment without cluster. The chart now names it after the release: the
+# check of this migration makes sure that the administrator keeps the previous one, nothing else has to be changed.
 
 NODE_ANNOTATION="xwiki.org/migration-xwiki-node-volume"
 
@@ -71,9 +73,29 @@ has_source() {
   [ "$XWIKI_SHARED" = existingClaim ] || [ "$XWIKI_SHARED" = customVolume ]
 }
 
+# Checks that XWiki keeps its volume when it's not a cluster
+check_single_claim() {
+  [ "$DATA" = claim ] || return 0
+  if [ "$DATA_CLAIM" = xwiki ] && [ "$XWIKI_CLAIM" != xwiki ]; then
+    fail "XWiki uses the volume claim xwiki, which contains its data. Keep it by setting" \
+      "persistence.existingClaim: xwiki. To use another volume on purpose, add 0004-xwiki-node-volumes to" \
+      "migrations.skip"
+  fi
+  if [ "$DATA_CLAIM" = "$XWIKI_CLAIM" ] && [ -n "$XWIKI_CLAIM_STORAGE_CLASS" ]; then
+    storage_class=$(k get pvc "$DATA_CLAIM" --ignore-not-found -o jsonpath='{.spec.storageClassName}')
+    if [ "$storage_class" != "$XWIKI_CLAIM_STORAGE_CLASS" ]; then
+      fail "The storage class of the volume claim $DATA_CLAIM cannot be changed from $storage_class to" \
+        "$XWIKI_CLAIM_STORAGE_CLASS. Keep the claim as it is by setting persistence.existingClaim: $DATA_CLAIM"
+    fi
+  fi
+}
+
 migration_check() {
-  [ "$XWIKI_CLUSTER" = true ] || return 0
   read_workload
+  if [ "$XWIKI_CLUSTER" != true ]; then
+    check_single_claim
+    return 0
+  fi
   if [ "$DATA" = claim ]; then
     if [ "$XWIKI_SHARED" != existingClaim ] || [ "$XWIKI_SHARED_CLAIM" != "$DATA_CLAIM" ]; then
       fail "The XWiki nodes share the volume claim $DATA_CLAIM, which contains the attachments. Keep it by setting" \

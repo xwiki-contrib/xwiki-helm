@@ -324,6 +324,27 @@ tests:
                       values:
                       - ssd
         template: solr-statefulset.yaml
-
-
-
+  - it: should select only the pods of the release
+    release:
+      name: my-release
+    set:
+      solr.enabled: true
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value: &selector
+            app.kubernetes.io/name: solr
+            app.kubernetes.io/instance: my-release
+        template: solr-statefulset.yaml
+      - equal:
+          path: spec.template.metadata.labels
+          value: *selector
+        template: solr-statefulset.yaml
+      - equal:
+          path: spec.selector
+          value: *selector
+        template: solr-service.yaml
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: my-release
+        template: solr-service.yaml

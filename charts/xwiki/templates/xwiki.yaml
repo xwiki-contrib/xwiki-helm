@@ -254,12 +254,12 @@ spec:
   {{- else }}
         - name: xwiki-data
           persistentVolumeClaim:
-            claimName: xwiki
+            claimName: {{ include "xwiki.persistence.claimName" . }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: xwiki
+  name: {{ include "xwiki.persistence.claimName" . }}
   annotations:
     helm.sh/resource-policy: keep
 spec:
@@ -270,7 +270,5 @@ spec:
   resources:
     requests:
       storage: {{ .Values.persistence.size | quote }}
-  {{- if .Values.persistence.storageClass }}
-  storageClassName: {{ .Values.persistence.storageClass | quote }}
-  {{- end }}
+  {{- include "xwiki.storageClass" (dict "persistence" .Values.persistence "global" .Values.global) | nindent 2 }}
   {{- end }}

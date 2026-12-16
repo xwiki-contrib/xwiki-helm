@@ -38,14 +38,17 @@ Create chart name and version as used by the chart label.
 Solr Common labels
 */}}
 {{- define "solr.labels" -}}
-run: solr
+{{ include "solr.selectorLabels" . }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ include "xwiki.chart" . }}
 {{- end }}
 
 {{/*
 Selector labels
 */}}
 {{- define "solr.selectorLabels" -}}
-run: solr
+app.kubernetes.io/name: solr
+app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
@@ -126,6 +129,27 @@ resources:
 selector: {{- include "xwiki.tplvalues.render" (dict "value" . "context" $.context) | nindent 2 }}
 {{- end }}
 {{ include "xwiki.storageClass" (dict "persistence" .persistence "global" .context.Values.global) }}
+{{- end }}
+
+{{/*
+Whether the chart creates the claim of the volume of XWiki: only a StatefulSet creates it by itself
+(returns "true" or "")
+*/}}
+{{- define "xwiki.persistence.createsClaim" -}}
+{{- if and .Values.persistence.enabled (not .Values.workloadStateful) -}}
+{{- if not (or .Values.persistence.existingClaim .Values.persistence.customVolume) -}}true{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Name of the claim mounted by all the pods of XWiki, empty when there is none
+*/}}
+{{- define "xwiki.persistence.claimName" -}}
+{{- if and .Values.persistence.enabled .Values.persistence.existingClaim -}}
+{{- tpl .Values.persistence.existingClaim . -}}
+{{- else if include "xwiki.persistence.createsClaim" . -}}
+{{- include "xwiki.fullname" . -}}
+{{- end -}}
 {{- end }}
 
 {{/*
@@ -1131,7 +1155,7 @@ have to migrate, or when mysql.enabled is unset (see files/migrations/0000-datab
 {{- $enabled := .Values.migrations.enabled -}}
 {{- if or (kindIs "invalid" $enabled) (and (kindIs "string" $enabled) (eq $enabled "")) -}}
 {{- $database := or (include "xwiki.database.type" .) (include "xwiki.database.mysql.isUnset" .) -}}
-{{- if or $database .Values.cluster.enabled -}}true{{- end -}}
+{{- if or $database .Values.cluster.enabled .Values.solr.enabled (not .Values.workloadStateful) -}}true{{- end -}}
 {{- else if $enabled -}}
 true
 {{- end -}}

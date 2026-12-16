@@ -20,7 +20,7 @@ spec:
     metadata:
       # annotations:
       labels:
-        {{- include "solr.labels" . | nindent 8 }}
+        {{- include "solr.selectorLabels" . | nindent 8 }}
       annotations:
         {{- if .Values.solr.podAnnotations }}
         {{ .Values.solr.podAnnotations | toYaml | indent 4 }}

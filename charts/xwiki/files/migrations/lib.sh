@@ -9,9 +9,13 @@
 #   MYSQL_UNSET                        "true" when mysql.enabled is left unset, empty otherwise
 #   XWIKI_CLUSTER                      whether XWiki is a cluster: "true" or "false"
 #   XWIKI_REPLICAS                     number of XWiki nodes
+#   XWIKI_CLAIM                        claim mounted by all the pods of XWiki, empty when they don't share their data
+#   XWIKI_CLAIM_STORAGE_CLASS          storage class given for this claim when the chart creates it, empty otherwise
 #   XWIKI_SHARED                       origin of the volume of the attachments shared by the nodes of a cluster:
 #                                      existingClaim, customVolume or claim (created by the chart), empty without volume
 #   XWIKI_SHARED_CLAIM                 claim of this volume, empty with customVolume
+#   SOLR_FULLNAME, SOLR_SELECTOR       StatefulSet of Solr (empty when the chart doesn't deploy it) and label selector
+#                                      of its pods, as "<label>=<value>,..." in the order of the labels
 #   SKIP                               identifiers of the migrations to skip, separated by spaces
 #   STEP_TIMEOUT                       maximum duration of a step (e.g. waiting for a pod), in seconds
 

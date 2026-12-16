@@ -320,7 +320,8 @@ migrations:
   # Whether to run the migrations. When unset (null), they run only when there may be something to migrate or to check:
   # - the database is deployed by the chart (mariadb, mysql or postgresql enabled)
   # - mysql.enabled is unset, to check that the data of XWiki is not in a MySQL server that the upgrade would remove
-  # - XWiki is a cluster (cluster.enabled)
+  # - XWiki is a cluster (cluster.enabled) or a Deployment (workloadStateful: false)
+  # - Solr is deployed by the chart (solr.enabled)
   # Set to true or false to override.
   enabled: null
   # Identifiers of the migrations to skip (name of their file without ".sh")
@@ -532,6 +533,8 @@ istio:
 
 persistence:
   enabled: true
+  # The claim created for a Deployment (workloadStateful: false) is named after the release. It was named "xwiki" by the
+  # 1.x versions of the chart: set existingClaim to "xwiki" to keep the data while upgrading from them.
   existingClaim: ""
   storageClass: ""
   accessModes:
