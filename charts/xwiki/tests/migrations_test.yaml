@@ -179,3 +179,52 @@ tests:
     asserts:
       - hasDocuments:
           count: 5
+  - it: should run with the host of an external database when mysql is unset
+    set:
+      externalDB.host: db
+    asserts:
+      - hasDocuments:
+          count: 5
+      - exists:
+          path: data["0000-database-selection.sh"]
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_UNSET
+            value: "true"
+        documentSelector:
+          path: kind
+          value: Job
+  - it: should not run with the host of an external database when mysql is disabled explicitly
+    set:
+      mysql.enabled: false
+      externalDB.host: db
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should tell the job that mysql is disabled explicitly
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_UNSET
+            value: ""
+  - it: should tell how to find the current database when the upgrade would remove mysql
+    set:
+      postgresql.enabled: true
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - matchRegex:
+          path: data["0000-database-selection.sh"]
+          pattern: 'get configmap \$FULLNAME -o jsonpath=.*DB_HOST'

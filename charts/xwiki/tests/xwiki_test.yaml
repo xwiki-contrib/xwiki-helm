@@ -422,3 +422,54 @@ tests:
                 name: release-mariadb
                 key: password
         template: xwiki.yaml
+  - it: should use the stable image of an external mysql
+    set:
+      externalDB.host: db
+      externalDB.type: mysql
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: xwiki:stable-mysql-tomcat
+        template: xwiki.yaml
+  - it: should use the stable image of an external mariadb
+    set:
+      externalDB.host: db
+      externalDB.type: mariadb
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: xwiki:stable-mariadb-tomcat
+        template: xwiki.yaml
+  - it: should use the stable image of an external postgresql
+    set:
+      externalDB.host: db
+      externalDB.type: postgresql
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: xwiki:stable-postgres-tomcat
+        template: xwiki.yaml
+  - it: should use the image without tag when the type of the external database is empty
+    set:
+      externalDB.host: db
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: xwiki
+        template: xwiki.yaml
+  - it: should use the image and the command of the database deployed by the chart rather than of the external one
+    set:
+      postgresql.enabled: true
+      externalDB.type: mysql
+      initContainers.database.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: xwiki:lts-postgres-tomcat
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.initContainers[1].env
+          content:
+            name: CHECK_DB
+            value: PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST -U $DB_USER -d $DB_DATABASE
+        template: xwiki.yaml

@@ -219,3 +219,53 @@ tests:
               grant select on *.* to xwiki@'%';
             10-custom.sql: |
               insert into t values ('{{ .Values.mysql.auth.username }} {{');
+  - it: should deploy only the database enabled explicitly
+    set:
+      postgresql.enabled: true
+      externalDB.host: db
+    template: database-statefulset.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: release-postgresql
+  - it: should deploy only mariadb when it is enabled explicitly
+    set:
+      mariadb.enabled: true
+    template: database-statefulset.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: release-mariadb
+  - it: should not deploy mysql by default with the host of an external database
+    set:
+      externalDB.host: db
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should deploy mysql by default when enabled is an empty string
+    set:
+      mysql.enabled: ""
+    template: database-statefulset.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: release-mysql
+  - it: should prefer mysql enabled explicitly to the external database
+    set:
+      mysql.enabled: true
+      externalDB.host: db
+    template: database-statefulset.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: release-mysql
+  - it: should fail when several databases are enabled
+    set:
+      mysql.enabled: true
+      postgresql.enabled: true
+    template: database-statefulset.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: "Only one database can be enabled, not mysql, postgresql"

@@ -141,14 +141,14 @@ Istio gateway name to be used
 Define which image to use on XWiki
 */}}
 {{- define "xwiki.imageName" -}}
+{{- $type := include "xwiki.database.type" . -}}
+{{- $variants := dict "mariadb" "mariadb" "mysql" "mysql" "postgresql" "postgres" -}}
 {{- if .Values.image.tag }}
 {{- printf "%s:%s" .Values.image.name .Values.image.tag -}}
-{{- else if .Values.mariadb.enabled }}
-{{- printf "%s:lts-mariadb-tomcat" .Values.image.name -}}
-{{- else if .Values.mysql.enabled }}
-{{- printf "%s:lts-mysql-tomcat" .Values.image.name -}}
-{{- else if .Values.postgresql.enabled }}
-{{- printf "%s:lts-postgres-tomcat" .Values.image.name -}}
+{{- else if $type }}
+{{- printf "%s:lts-%s-tomcat" .Values.image.name (get $variants $type) -}}
+{{- else if hasKey $variants (toString .Values.externalDB.type) }}
+{{- printf "%s:stable-%s-tomcat" .Values.image.name (get $variants .Values.externalDB.type) -}}
 {{- else }}
 {{- .Values.image.name -}}
 {{- end }}
@@ -221,15 +221,30 @@ Port of the external database. Empty when it's not set or when the database is d
 {{- end -}}
 
 {{/*
-Type of the database deployed by the chart (mariadb, mysql or postgresql), empty when an external one is used
+Whether mysql.enabled is left unset: null, or an empty string (returns "true" or "")
+*/}}
+{{- define "xwiki.database.mysql.isUnset" -}}
+{{- if or (kindIs "invalid" .Values.mysql.enabled) (eq (toString .Values.mysql.enabled) "") -}}true{{- end -}}
+{{- end }}
+
+{{/*
+Type of the database deployed by the chart (mariadb, mysql or postgresql), empty when an external one is used: the
+database enabled explicitly, else mysql when mysql.enabled is unset and there is no external database.
 */}}
 {{- define "xwiki.database.type" -}}
-{{- if .Values.mariadb.enabled -}}
-mariadb
-{{- else if .Values.mysql.enabled -}}
+{{- $enabled := list -}}
+{{- range $type := list "mariadb" "mysql" "postgresql" -}}
+{{- if (index $.Values $type).enabled -}}
+{{- $enabled = append $enabled $type -}}
+{{- end -}}
+{{- end -}}
+{{- if gt (len $enabled) 1 -}}
+{{- $names := join ", " $enabled -}}
+{{- fail (printf "Only one database can be enabled, not %s: set <database>.enabled=false for the others" $names) -}}
+{{- else if $enabled -}}
+{{- first $enabled -}}
+{{- else if and (include "xwiki.database.mysql.isUnset" .) (not .Values.externalDB.host) -}}
 mysql
-{{- else if .Values.postgresql.enabled -}}
-postgresql
 {{- end -}}
 {{- end }}
 
@@ -364,13 +379,14 @@ Command for the database init container
 */}}
 {{- define "xwiki.initContainer.database.command" -}}
   {{- $port := include "xwiki.externalDB.port" . }}
+  {{- $type := include "xwiki.database.type" . | default .Values.externalDB.type }}
   {{- if .Values.initContainers.database.command }}
 {{ .Values.initContainers.database.command }}
-  {{- else if or (eq (include "xwiki.database.type" .) "mariadb") (and (not (include "xwiki.database.type" .)) (eq .Values.externalDB.type "mariadb")) }}
+  {{- else if eq $type "mariadb" }}
 mariadb-admin ping -h $DB_HOST{{ if $port }} -P $DB_PORT{{ end }} -u $DB_USER -p$DB_PASSWORD
-  {{- else if or .Values.mysql.enabled (eq .Values.externalDB.type "mysql") }}
+  {{- else if eq $type "mysql" }}
 mysqladmin ping -h $DB_HOST{{ if $port }} -P $DB_PORT{{ end }} -u $DB_USER -p$DB_PASSWORD
-  {{- else if or .Values.postgresql.enabled (eq .Values.externalDB.type "postgresql") }}
+  {{- else if eq $type "postgresql" }}
 PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST{{ if $port }} -p $DB_PORT{{ end }} -U $DB_USER -d $DB_DATABASE
   {{- end }}
 {{- end }}
@@ -975,13 +991,13 @@ Name of the resources running the migrations
 {{- end }}
 
 {{/*
-Whether the migrations run: migrations.enabled when set, otherwise only when the chart deploys the database
-(returns "true" or "")
+Whether the migrations run: migrations.enabled when set, otherwise only when the chart deploys the database, or when
+mysql.enabled is unset (see files/migrations/0000-database-selection.sh) (returns "true" or "")
 */}}
 {{- define "xwiki.migrations.enabled" -}}
 {{- $enabled := .Values.migrations.enabled -}}
 {{- if or (kindIs "invalid" $enabled) (and (kindIs "string" $enabled) (eq $enabled "")) -}}
-{{- if include "xwiki.database.type" . -}}true{{- end -}}
+{{- if or (include "xwiki.database.type" .) (include "xwiki.database.mysql.isUnset" .) -}}true{{- end -}}
 {{- else if $enabled -}}
 true
 {{- end -}}

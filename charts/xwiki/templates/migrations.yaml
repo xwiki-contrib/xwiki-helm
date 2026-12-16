@@ -115,6 +115,8 @@ spec:
               value: {{ ternary (include "xwiki.database.fullname" .) "" (ne (include "xwiki.database.type" .) "") | quote }}
             - name: DB_MAJOR
               value: {{ ternary (include "xwiki.postgresql.major" .) "" (eq (include "xwiki.database.type" .) "postgresql") | quote }}
+            - name: MYSQL_UNSET
+              value: {{ include "xwiki.database.mysql.isUnset" . | quote }}
             - name: SKIP
               value: {{ join " " .Values.migrations.skip | quote }}
             - name: STEP_TIMEOUT

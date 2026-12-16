@@ -6,6 +6,7 @@
 #   CHART_VERSION                      version of the chart being installed
 #   DB_TYPE, DB_FULLNAME               database deployed by the chart (mariadb, mysql or postgresql), empty with an external one
 #   DB_MAJOR                           major version of the PostgreSQL image deployed by the chart, empty otherwise
+#   MYSQL_UNSET                        "true" when mysql.enabled is left unset, empty otherwise
 #   SKIP                               identifiers of the migrations to skip, separated by spaces
 #   STEP_TIMEOUT                       maximum duration of a step (e.g. waiting for a pod), in seconds
 

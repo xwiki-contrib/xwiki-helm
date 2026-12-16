@@ -44,7 +44,8 @@ commonAnnotations: {}
 image:
   name: xwiki
   pullPolicy: IfNotPresent
-## Image Tag useful when externalDB is been used
+  # When empty, it is chosen from the database (mysql, mariadb or postgres): lts-<database>-tomcat when the database is
+  # deployed by the chart, stable-<database>-tomcat with an external one. Without externalDB.type there is no tag.
   tag: ''
 service:
   annotations: {}
@@ -153,8 +154,10 @@ volumePermissions:
 ## https://hub.docker.com/_/mysql
 ##
 mysql:
- ## Whether to deploy a mysql server. Set false for a different database.
-  enabled: true
+  # Whether to deploy a MySQL server. When unset (null), it is deployed only when no other database is chosen: neither
+  # mariadb nor postgresql is enabled and externalDB.host is empty. To use another database, just enable it or set
+  # externalDB.host. Only one database can be enabled.
+  enabled: null
   image:
     repository: mysql
     # The tag controls the version in use: a floating "major.minor" tag follows the patch releases of that series,
@@ -206,7 +209,7 @@ mysql:
 ## https://hub.docker.com/_/mariadb
 ##
 mariadb:
- ## Whether to deploy a mariadb server. Set false for a different database.
+  # Whether to deploy a MariaDB server. Only one database can be enabled.
   enabled: false
   image:
     repository: mariadb
@@ -259,7 +262,7 @@ mariadb:
 ## https://hub.docker.com/_/postgres
 ##
 postgresql:
- ## Whether to deploy a postgresql server. Set false for a different database.
+  # Whether to deploy a PostgreSQL server. Only one database can be enabled.
   enabled: false
   image:
     repository: postgres
@@ -314,9 +317,9 @@ postgresql:
 ## upgrades that migrate a lot of data. See files/migrations for the migrations.
 ##
 migrations:
-  # Whether to run the migrations. When unset (null), they run only when the database is deployed by the chart
-  # (mariadb, mysql or postgresql enabled): with an external database there is nothing to migrate. Set to true or false
-  # to override.
+  # Whether to run the migrations. When unset (null), they run only when the database is deployed by the chart, or when
+  # mysql.enabled is unset, to check that the data of XWiki is not in a MySQL server that the upgrade would remove.
+  # With an external database and mysql.enabled=false there is nothing to migrate. Set to true or false to override.
   enabled: null
   # Identifiers of the migrations to skip (name of their file without ".sh")
   skip: []
@@ -348,9 +351,7 @@ migrations:
         - ALL
 
 ##
-## For custom mysql and postgres database. Use externalDB.
-## Would be used only if postgres and mysql is disabled.
-## Set the image tag if want to use externalDB
+## External database, used when its host is set and no database is enabled above (mysql, mariadb or postgresql)
 ##
 externalDB:
   password: ''
@@ -359,7 +360,8 @@ externalDB:
   host: ''
   # Port of the database, when it's not the default one of its type
   port: ''
-  # To set if database init containers are enabled, supported values are mysql, postgresql, mariadb
+  # Type of the database: mysql, mariadb or postgresql. It gives the default image of XWiki (see image.tag), the command
+  # of the database init container and the properties of customJdbc.
   type: ''
   # If set to true default secret will not be created, use custom secret
   customKeyRef:
