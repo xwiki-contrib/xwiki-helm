@@ -30,6 +30,9 @@ data:
   DB_USER: {{ .Values.externalDB.user | quote }}
   DB_HOST: {{ .Values.externalDB.host | quote }}
   DB_DATABASE: {{ .Values.externalDB.database | quote }}
+  {{- with include "xwiki.externalDB.port" . }}
+  DB_PORT: {{ . | quote }}
+  {{- end }}
 {{- end }}
 # {{- range $key, $value := .Values.database }}
 #   {{ $key }}: {{ $value | indent 4 }}
