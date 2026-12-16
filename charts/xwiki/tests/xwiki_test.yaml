@@ -231,6 +231,64 @@ tests:
       - notExists:
           path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext
         template: xwiki.yaml
+  - it: should use the container security context for the extra init containers, not the one of the pod
+    template: xwiki.yaml
+    set:
+      securityContext.enabled: true
+      containerSecurityContext.enabled: true
+      extraInitContainers.extra.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "extra")].securityContext
+          value:
+            runAsUser: 100
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            privileged: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            fsGroup: 101
+  - it: should not set the security context of the extra init containers when only the one of the pod is enabled
+    template: xwiki.yaml
+    set:
+      securityContext.enabled: true
+      extraInitContainers.extra.enabled: true
+    asserts:
+      - exists:
+          path: spec.template.spec.initContainers[?(@.name == "extra")]
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "extra")].securityContext
+  - it: should prefer the own security context of an extra init container
+    template: xwiki.yaml
+    set:
+      securityContext.enabled: true
+      containerSecurityContext.enabled: true
+      extraInitContainers:
+        custom:
+          enabled: true
+          securityContext:
+            enabled: true
+            runAsUser: 0
+        none:
+          enabled: true
+          securityContext:
+            enabled: false
+            runAsUser: 0
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "custom")].securityContext
+          value:
+            runAsUser: 0
+      - exists:
+          path: spec.template.spec.initContainers[?(@.name == "none")]
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "none")].securityContext
   - it: should use the externalDB port for postgresql
     release:
       name: release

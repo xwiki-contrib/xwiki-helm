@@ -743,10 +743,13 @@ Extra user-defined init containers.
   image: {{ $spec.image | default (include "xwiki.imageName" $) | quote }}
   imagePullPolicy: {{ $spec.imagePullPolicy | default $.Values.image.pullPolicy }}
   {{- if $spec.securityContext }}
+  {{- if ne (get $spec.securityContext "enabled" | toString) "false" }}
   securityContext:
-    {{- toYaml $spec.securityContext | nindent 4 }}
-  {{- else if $.Values.securityContext.enabled }}
-      securityContext: {{- omit $.Values.securityContext "enabled" | toYaml | nindent 4 }}
+    {{- omit $spec.securityContext "enabled" | toYaml | nindent 4 }}
+  {{- end }}
+  {{- else if $.Values.containerSecurityContext.enabled }}
+  securityContext:
+    {{- omit $.Values.containerSecurityContext "enabled" | toYaml | nindent 4 }}
   {{- end }}
   {{- if $spec.script }}
   command:

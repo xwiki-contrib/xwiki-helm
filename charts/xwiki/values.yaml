@@ -669,6 +669,7 @@ initContainers:
     resources: {}
 
 # Additional user-defined init containers for the XWiki pod.
+# Without a securityContext of its own, an init container uses containerSecurityContext when that one is enabled.
 extraInitContainers: {}
 
 # Tomcat server.xml customization (Tomcat images only).
