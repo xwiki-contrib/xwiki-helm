@@ -11,3 +11,8 @@
   export SERVICE_IP=$(kubectl get svc --namespace {{ .Release.Namespace }} {{ template "xwiki.fullname" . }} -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
   echo http://$SERVICE_IP:{{ .Values.service.externalPort }}
 {{- end }}
+{{- with include "xwiki.warnings" . }}
+{{ range splitList "\n" . }}
+WARNING: {{ . }}
+{{- end }}
+{{- end }}

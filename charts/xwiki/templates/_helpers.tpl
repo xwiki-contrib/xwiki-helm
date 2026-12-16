@@ -763,3 +763,40 @@ JGroups 4 rejects the bundler.max_size, diag.enabled and use_virtual_threads att
     <pbcast.STATE_TRANSFER/>
 </config>
 {{- end -}}
+
+{{/*
+Warnings about settings that are accepted but cannot give a properly working XWiki, one per line. They are shown in the
+notes of the release and in the log of the XWiki container, since GitOps tools do not show the notes.
+They are printed by a shell script, between single quotes: don't use that character.
+*/}}
+{{- define "xwiki.warnings" -}}
+{{- $warnings := list -}}
+{{- $configs := .Values.customConfigs | default dict -}}
+{{- $properties := get $configs "xwiki.properties" | default dict -}}
+{{- if .Values.autoscaling.enabled -}}
+{{- $warnings = append $warnings "autoscaling.enabled=true is not supported. Set a fixed number of nodes with cluster.replicas." -}}
+{{- end -}}
+{{- if .Values.cluster.enabled -}}
+{{- $warnings = append $warnings "XWiki clustering is experimental in this chart (1.x). Test your setup before relying on it." -}}
+{{- if not (or .Values.solr.enabled (eq (toString (get $properties "solr.type")) "remote")) -}}
+{{- $warnings = append $warnings "The cluster uses the embedded Solr (solr.enabled=false): each node keeps its own notifications, activity stream and ratings." -}}
+{{- end -}}
+{{- if and .Values.ingress.enabled (ne (toString (get (.Values.ingress.annotations | default dict) "nginx.ingress.kubernetes.io/affinity")) "cookie") -}}
+{{- $warnings = append $warnings "The Ingress does not set the cookie affinity of ingress-nginx. Make sure that your ingress controller sends each visitor to the same XWiki node." -}}
+{{- end -}}
+{{- if and .Values.workloadStateful .Values.persistence.enabled .Values.persistence.perPodVolumes -}}
+{{- if not (or (get $properties "store.file.directory") (eq (toString (get $properties "store.blobStoreType")) "s3")) -}}
+{{- $warnings = append $warnings "persistence.perPodVolumes=true without a shared attachment store (store.file.directory or S3) in customConfigs: each node only has the attachments uploaded to it." -}}
+{{- end -}}
+{{- end -}}
+{{- else if gt (int .Values.cluster.replicas) 1 -}}
+{{- $warnings = append $warnings "cluster.replicas is above 1 but cluster.enabled=false: the nodes do not tell each other about their changes and show outdated content." -}}
+{{- end -}}
+{{- if .Values.podDisruptionBudget.enabled -}}
+{{- $minAvailable := toString .Values.podDisruptionBudget.minAvailable -}}
+{{- if or (eq $minAvailable "100%") (and (regexMatch "^[0-9]+$" $minAvailable) (ge (int $minAvailable) (int .Values.cluster.replicas)) (gt (int $minAvailable) 0)) -}}
+{{- $warnings = append $warnings "podDisruptionBudget.minAvailable is not below cluster.replicas: draining a Kubernetes node that runs XWiki is blocked." -}}
+{{- end -}}
+{{- end -}}
+{{- join "\n" $warnings -}}
+{{- end -}}
