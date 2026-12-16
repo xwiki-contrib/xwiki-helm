@@ -27,7 +27,9 @@ cluster:
       # The -Djgroups.tcpping.initial_hosts Java property, if set, replaces this list.
       initialHosts: []
     kube_ping:
-      version: "2.0.1.Final"
+      # Version of jgroups-kubernetes. 3.x needs Java 17 and the parsson and jakarta.json-api jars in the XWiki image.
+      # Use 2.0.3.Final with the older images that do not have them.
+      version: "3.0.0.Final"
       url: "https://nexus.xwiki.org/nexus/service/local/repositories/central/content/org/jgroups/kubernetes/jgroups-kubernetes/${KUBEPING_VERSION}/jgroups-kubernetes-${KUBEPING_VERSION}.jar"
 
 commonAnnotations: {}

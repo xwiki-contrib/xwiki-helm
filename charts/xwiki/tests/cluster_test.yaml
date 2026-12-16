@@ -69,6 +69,10 @@ tests:
         template: initialization-secrets.yaml
       - matchRegex:
           path: stringData["entrypoint"]
+          pattern: KUBEPING_VERSION="3\.0\.0\.Final"
+        template: initialization-secrets.yaml
+      - matchRegex:
+          path: stringData["entrypoint"]
           pattern: '"observation\.remote\.channels" "kubeping"'
         template: initialization-secrets.yaml
       - containsDocument:
