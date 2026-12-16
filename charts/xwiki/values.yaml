@@ -69,6 +69,11 @@ javaOptsSecrets:
 extraEnvVars: []
 #  - name: FOO
 #    value: "bar"
+#  - name: SMTP_PASSWORD
+#    valueFrom:
+#      secretKeyRef:
+#        name: smtp
+#        key: password
 
 # Optionally specify an extra list of additional volumes.
 extraVolumes: []
