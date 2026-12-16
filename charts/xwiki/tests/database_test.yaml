@@ -182,3 +182,40 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+  - it: should grant the privileges to the custom user of mysql
+    set:
+      mysql.auth.username: wiki-user
+    template: database-configmap.yaml
+    asserts:
+      - equal:
+          path: data["00-init.sql"]
+          value: |
+            grant all privileges on *.* to `wiki-user`@'%'
+  - it: should grant the privileges to the custom user of mariadb and escape its name
+    set:
+      mysql.enabled: false
+      mariadb.enabled: true
+      mariadb.auth.username: wi`ki
+    template: database-configmap.yaml
+    asserts:
+      - equal:
+          path: data["00-init.sql"]
+          value: |
+            grant all privileges on *.* to `wi``ki`@'%'
+  - it: should keep the init scripts of the user unchanged
+    set:
+      mysql.auth.username: wiki
+      mysql.initdbScripts:
+        00-init.sql: |
+          grant select on *.* to xwiki@'%';
+        10-custom.sql: |
+          insert into t values ('{{ .Values.mysql.auth.username }} {{');
+    template: database-configmap.yaml
+    asserts:
+      - equal:
+          path: data
+          value:
+            00-init.sql: |
+              grant select on *.* to xwiki@'%';
+            10-custom.sql: |
+              insert into t values ('{{ .Values.mysql.auth.username }} {{');

@@ -172,10 +172,11 @@ mysql:
     - --character-set-server=utf8mb4
     - --collation-server=utf8mb4_bin
     - --explicit-defaults-for-timestamp=1
-  # Scripts executed the first time the database is initialized
+  # Scripts executed the first time the database is initialized. __USERNAME__ is replaced by auth.username, quoted as an
+  # SQL identifier. The rest of the scripts is kept as is (e.g. Helm templates are not rendered).
   initdbScripts:
     00-init.sql: |
-      grant all privileges on *.* to xwiki@'%'
+      grant all privileges on *.* to __USERNAME__@'%'
   persistence:
     enabled: true
     size: 1Gi
@@ -224,10 +225,11 @@ mariadb:
     - --character-set-server=utf8mb4
     - --collation-server=utf8mb4_bin
     - --explicit-defaults-for-timestamp=1
-  # Scripts executed the first time the database is initialized
+  # Scripts executed the first time the database is initialized. __USERNAME__ is replaced by auth.username, quoted as an
+  # SQL identifier. The rest of the scripts is kept as is (e.g. Helm templates are not rendered).
   initdbScripts:
     00-init.sql: |
-      grant all privileges on *.* to xwiki@'%'
+      grant all privileges on *.* to __USERNAME__@'%'
   persistence:
     enabled: true
     size: 1Gi
