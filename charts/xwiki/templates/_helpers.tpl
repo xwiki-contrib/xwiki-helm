@@ -134,6 +134,15 @@ true
 {{- end -}}
 
 {{/*
+Port of the external database. Empty when it's not set or when the database is deployed by the chart.
+*/}}
+{{- define "xwiki.externalDB.port" -}}
+{{- if not (or .Values.mysql.enabled .Values.mariadb.enabled .Values.postgresql.enabled) -}}
+{{- .Values.externalDB.port -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Database env vars
 */}}
 {{- define "xwiki.database.env" }}
@@ -168,6 +177,13 @@ Database env vars
     configMapKeyRef:
       name: {{ include "xwiki.fullname" . }}
       key: DB_DATABASE
+{{- if include "xwiki.externalDB.port" . }}
+- name: DB_PORT
+  valueFrom:
+    configMapKeyRef:
+      name: {{ include "xwiki.fullname" . }}
+      key: DB_PORT
+{{- end }}
 {{- end }}
 
 {{/*
@@ -189,12 +205,13 @@ Image for the database init container
 Command for the database init container
 */}}
 {{- define "xwiki.initContainer.database.command" -}}
+  {{- $port := include "xwiki.externalDB.port" . }}
   {{- if .Values.initContainers.database.command }}
 {{ .Values.initContainers.database.command }}
   {{- else if or .Values.mysql.enabled .Values.mariadb.enabled (eq .Values.externalDB.type "mysql") (eq .Values.externalDB.type "mariadb") }}
-mysqladmin ping -h $DB_HOST -u $DB_USER -p$DB_PASSWORD
+mysqladmin ping -h $DB_HOST{{ if $port }} -P $DB_PORT{{ end }} -u $DB_USER -p$DB_PASSWORD
   {{- else if or .Values.postgresql.enabled (eq .Values.externalDB.type "postgresql") }}
-PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST -U $DB_USER -d $DB_DATABASE
+PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST{{ if $port }} -p $DB_PORT{{ end }} -U $DB_USER -d $DB_DATABASE
   {{- end }}
 {{- end }}
 

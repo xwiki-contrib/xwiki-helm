@@ -289,6 +289,8 @@ externalDB:
   user: ''
   database: ''
   host: ''
+  # Port of the database, when it's not the default one of its type
+  port: ''
   # To set if database init containers are enabled, supported values are mysql, postgresql, mariadb
   type: ''
   # If set to true default secret will not be created, use custom secret
