@@ -8,14 +8,15 @@ cluster:
   jgroups:
     port: 7800
     # How the cluster nodes find each other:
-    # - kubePing: KUBE_PING lists the pods through the Kubernetes API. It downloads the jgroups-kubernetes jar
-    #   (kube_ping.url) and creates a Role and a RoleBinding to read the pods.
     # - dnsPing: DNS_PING queries a headless Service. Nothing is downloaded and no RBAC is needed, so it also works
     #   on clusters without Internet access.
+    # - kubePing: KUBE_PING lists the pods through the Kubernetes API. It downloads the jgroups-kubernetes jar
+    #   (kube_ping.url) and creates a Role and a RoleBinding to read the pods.
     # - tcpPing: TCPPING contacts a static list of members, for networks where DNS_PING queries are not answered
     #   properly. Requires workloadStateful: true.
-    # Switching an existing cluster to another discovery splits it in two until all its pods are restarted.
-    discovery: kubePing
+    # Switching an existing cluster to another discovery splits it in two until all its pods are restarted. The 1.x
+    # versions of the chart use kubePing by default: set it to keep the cluster together while upgrading from them.
+    discovery: dnsPing
     # Headless Service created for dnsPing and tcpPing. Defaults to <fullname>-headless.
     headlessServiceName: ""
     # DNS domain of the Kubernetes cluster, used to build the fully qualified names for dnsPing and tcpPing.

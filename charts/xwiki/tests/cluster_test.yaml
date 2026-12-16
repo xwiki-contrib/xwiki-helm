@@ -13,39 +13,7 @@ set:
   cluster.enabled: true
   cluster.replicas: 2
 tests:
-  - it: should use KUBE_PING by default
-    asserts:
-      - hasDocuments:
-          count: 0
-        template: xwiki-headless-service.yaml
-      - matchRegex:
-          path: data["kubeping.xml"]
-          pattern: <org\.jgroups\.protocols\.kubernetes\.KUBE_PING\s+port_range="1"\s+namespace="ns"
-        template: initialization-configmaps.yaml
-        documentIndex: 0
-      - matchRegex:
-          path: stringData["entrypoint"]
-          pattern: curl -L "\${KUBEPING_URL}"
-        template: initialization-secrets.yaml
-      - matchRegex:
-          path: stringData["entrypoint"]
-          pattern: '"observation\.remote\.channels" "kubeping"'
-        template: initialization-secrets.yaml
-      - containsDocument:
-          kind: RoleBinding
-          apiVersion: rbac.authorization.k8s.io/v1
-          any: true
-        template: xwiki-sa.yaml
-      - equal:
-          path: spec.serviceName
-          value: release-xwiki
-        template: xwiki.yaml
-        documentSelector:
-          path: kind
-          value: StatefulSet
-  - it: should support DNS_PING
-    set:
-      cluster.jgroups.discovery: dnsPing
+  - it: should use DNS_PING by default
     asserts:
       - equal:
           path: metadata.name
@@ -74,6 +42,38 @@ tests:
         template: initialization-secrets.yaml
       - hasDocuments:
           count: 1
+        template: xwiki-sa.yaml
+      - equal:
+          path: spec.serviceName
+          value: release-xwiki
+        template: xwiki.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+  - it: should support KUBE_PING
+    set:
+      cluster.jgroups.discovery: kubePing
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: xwiki-headless-service.yaml
+      - matchRegex:
+          path: data["kubeping.xml"]
+          pattern: <org\.jgroups\.protocols\.kubernetes\.KUBE_PING\s+port_range="1"\s+namespace="ns"
+        template: initialization-configmaps.yaml
+        documentIndex: 0
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: curl -L "\${KUBEPING_URL}"
+        template: initialization-secrets.yaml
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: '"observation\.remote\.channels" "kubeping"'
+        template: initialization-secrets.yaml
+      - containsDocument:
+          kind: RoleBinding
+          apiVersion: rbac.authorization.k8s.io/v1
+          any: true
         template: xwiki-sa.yaml
       - equal:
           path: spec.serviceName

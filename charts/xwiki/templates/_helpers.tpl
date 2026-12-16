@@ -800,7 +800,7 @@ Extra user-defined init containers.
 JGroups discovery used by the XWiki cluster: dnsPing, kubePing or tcpPing.
 */}}
 {{- define "xwiki.jgroups.discovery" -}}
-{{- $discovery := .Values.cluster.jgroups.discovery | default "kubePing" -}}
+{{- $discovery := .Values.cluster.jgroups.discovery | default "dnsPing" -}}
 {{- if not (has $discovery (list "dnsPing" "kubePing" "tcpPing")) -}}
 {{- fail (printf "cluster.jgroups.discovery must be dnsPing, kubePing or tcpPing, not %q" $discovery) -}}
 {{- end -}}
