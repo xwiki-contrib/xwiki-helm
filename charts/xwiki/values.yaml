@@ -4,6 +4,10 @@
 
 # A cluster needs workloadStateful: true, and either solr.enabled: true or an external Solr (solr.type set to remote in
 # customConfigs). The settings that cannot give a working cluster are rejected.
+# The scheduled jobs, such as the notification emails, only run on the first pod (<fullname>-0): no scheduled job runs
+# while it is stopped, and the jobs can only be managed in the Scheduler page of this node. The other pods have
+# scheduler.enabled=false, which has no effect before XWiki 17.4.1 and 17.5.0: each node runs all the jobs. Set
+# scheduler.enabled in customConfigs (xwiki.properties) to use the same value on all the pods instead.
 cluster:
   enabled: false
   # Number of XWiki nodes, only above 1 with a cluster

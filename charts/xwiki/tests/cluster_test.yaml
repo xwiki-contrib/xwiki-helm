@@ -163,6 +163,35 @@ tests:
           pattern: initial_hosts:a\[7800\],b\[7800\]}"
         template: initialization-configmaps.yaml
         documentIndex: 0
+  - it: should only run the scheduled jobs on the first pod
+    template: initialization-secrets.yaml
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: |-
+            if \[ "\${HOSTNAME##\*-}" != "0" \]; then
+              xwiki_replace_or_add \S+/WEB-INF/xwiki\.properties "scheduler\.enabled" "false"
+            fi
+  - it: should keep the value of scheduler.enabled set in customConfigs
+    template: initialization-secrets.yaml
+    set:
+      customConfigs:
+        xwiki.properties:
+          scheduler.enabled: true
+    asserts:
+      # The last value set is the one used
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: (?s)"scheduler\.enabled" "false".+/xwiki\.properties" 'scheduler\.enabled' 'true'
+  - it: should run the scheduled jobs without cluster
+    template: initialization-secrets.yaml
+    set:
+      cluster.enabled: false
+      cluster.replicas: 1
+    asserts:
+      - notMatchRegex:
+          path: stringData["entrypoint"]
+          pattern: scheduler\.enabled
   - it: should reject an unknown discovery
     set:
       cluster.jgroups.discovery: other
