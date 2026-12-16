@@ -317,9 +317,11 @@ postgresql:
 ## upgrades that migrate a lot of data. See files/migrations for the migrations.
 ##
 migrations:
-  # Whether to run the migrations. When unset (null), they run only when the database is deployed by the chart, or when
-  # mysql.enabled is unset, to check that the data of XWiki is not in a MySQL server that the upgrade would remove.
-  # With an external database and mysql.enabled=false there is nothing to migrate. Set to true or false to override.
+  # Whether to run the migrations. When unset (null), they run only when there may be something to migrate or to check:
+  # - the database is deployed by the chart (mariadb, mysql or postgresql enabled)
+  # - mysql.enabled is unset, to check that the data of XWiki is not in a MySQL server that the upgrade would remove
+  # - XWiki is a cluster (cluster.enabled)
+  # Set to true or false to override.
   enabled: null
   # Identifiers of the migrations to skip (name of their file without ".sh")
   skip: []
@@ -540,16 +542,38 @@ persistence:
   selector: {}
   dataSource: {}
   customVolume: {}
-  # Only used when cluster.enabled is true: give each XWiki pod its own volume instead of sharing the "xwiki" claim
-  # between all of them. Requires workloadStateful: true, and has no effect with existingClaim or customVolume.
-  # The nodes then no longer share their attachments nor their authentication keys, so also configure:
-  # - a shared attachment store: S3, or a ReadWriteMany volume (extraVolumes, extraVolumeMounts) set as
-  #   store.file.directory in customConfigs (xwiki.properties);
-  # - the same xwiki.authentication.validationKey and xwiki.authentication.encryptionKey on all the nodes, in
-  #   customConfigsSecrets (xwiki.cfg).
-  # Kubernetes refuses this change on an existing StatefulSet: delete it first with --cascade=orphan. The new volumes
-  # start empty, the previous data stays in the "xwiki" claim.
-  perPodVolumes: false
+  # With cluster.enabled, each XWiki node has its own volume, created from the settings above (existingClaim and
+  # customVolume are rejected), and shares only its attachments with the other nodes. They are in the directory
+  # "store/file" of one of, in this order:
+  # - existingClaim: an existing claim;
+  # - customVolume: any volume of a pod, for example nfs with a server and a path (no storage class is needed);
+  # - a claim created by the chart from the next settings, kept when the release is uninstalled. It's not created when
+  #   customConfigs (xwiki.properties) sets store.blobStoreType to s3 or store.file.directory to another directory.
+  # A cluster installed with a 1.x version of the chart shares everything in the "xwiki" claim: set existingClaim to
+  # "xwiki" to keep its attachments. The upgrade copies the other data to the volume of each node.
+  # To enable the cluster on an existing XWiki, first copy its attachments to the volume given here.
+  # Each node generates its own authentication keys: set the same xwiki.authentication.validationKey and
+  # xwiki.authentication.encryptionKey on all the nodes, in customConfigsSecrets (xwiki.cfg).
+  # To move the attachments of a running cluster to S3, set existingClaim to the claim in use (<fullname>-shared by
+  # default) in the upgrade that sets store.blobStoreType. XWiki moves them when it starts, if the bucket is still
+  # empty. Use cluster.replicas: 1 in this upgrade, so that no other node adds attachments to the previous store
+  # meanwhile.
+  shared:
+    existingClaim: ""
+    # On NFS with root_squash, the exported directory and its files must belong to the anonymous user of the server:
+    # otherwise the XWiki pods don't start ("failed to create subPath directory"), or the upgrade cannot copy the data.
+    customVolume: {}
+    #  nfs:
+    #    server: nfs.example.com
+    #    path: /exports/xwiki
+    storageClass: ""
+    # The nodes can only run on different Kubernetes nodes with ReadWriteMany
+    accessModes:
+      - ReadWriteMany
+    size: "500Mi"
+    annotations: {}
+    labels: {}
+    selector: {}
 
 ## Read about PostDistribution budget at https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
 ## Use only on a clustered setup

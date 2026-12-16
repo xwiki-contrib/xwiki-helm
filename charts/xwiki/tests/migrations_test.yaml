@@ -228,3 +228,221 @@ tests:
       - matchRegex:
           path: data["0000-database-selection.sh"]
           pattern: 'get configmap \$FULLNAME -o jsonpath=.*DB_HOST'
+  - it: should run with an external database when XWiki is a cluster
+    set:
+      mysql.enabled: false
+      cluster.enabled: true
+      cluster.replicas: 3
+    asserts:
+      - hasDocuments:
+          count: 5
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_CLUSTER
+            value: "true"
+        documentSelector: &job
+          path: kind
+          value: Job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_REPLICAS
+            value: "3"
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_SHARED
+            value: claim
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_SHARED_CLAIM
+            value: release-xwiki-shared
+        documentSelector: *job
+      - exists:
+          path: data["0004-xwiki-node-volumes.sh"]
+        documentSelector: &configMap
+          path: kind
+          value: ConfigMap
+      - notExists:
+          path: data["xwiki-pod.yaml"]
+        documentSelector: *configMap
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["persistentvolumeclaims"]
+            verbs: ["create"]
+        documentSelector: &role
+          path: kind
+          value: Role
+  - it: should check that moving the attachments to S3 does not leave them in the shared volume
+    set:
+      mysql.enabled: false
+      cluster.enabled: true
+      customConfigs:
+        xwiki.properties:
+          store.blobStoreType: s3
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_SHARED
+            value: ""
+        documentSelector: *job
+      - matchRegex:
+          path: data["0004-xwiki-node-volumes.sh"]
+          pattern: 'elif \[ -z "\$XWIKI_SHARED" \] && echo "\$volumes" \| grep -q "\^xwiki-shared:"; then'
+        documentSelector: *configMap
+  - it: should say why the volume of a node cannot be filled from the shared one
+    set:
+      mysql.enabled: false
+      cluster.enabled: true
+      persistence.shared.existingClaim: xwiki
+    asserts:
+      - matchRegex:
+          path: data["xwiki-node-volume.sh"]
+          pattern: 'if ! cp -a "\$1" "\$VOLUME/\$\{1#"\$SHARED"/\}"; then\s+echo "ERROR: Cannot copy'
+        documentSelector: *configMap
+  - it: should fill the volumes of the nodes from an existing claim
+    set:
+      mysql.enabled: false
+      cluster.enabled: true
+      global.storageClass: fast
+      persistence:
+        size: 3Gi
+        labels:
+          a: b
+        annotations:
+          c: "{{ .Release.Name }}"
+        shared:
+          existingClaim: xwiki
+      nodeSelector:
+        disk: ssd
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_SHARED
+            value: existingClaim
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_SHARED_CLAIM
+            value: xwiki
+        documentSelector: *job
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["apps"]
+            resources: ["statefulsets/scale", "deployments/scale"]
+            resourceNames: ["release-xwiki"]
+            verbs: ["get", "patch", "update"]
+        documentSelector: *role
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["persistentvolumeclaims"]
+            verbs: ["create"]
+        documentSelector: *role
+      - equal:
+          path: data["xwiki-node-claim.yaml"]
+          value: |
+            apiVersion: v1
+            kind: PersistentVolumeClaim
+            metadata:
+              name: __CLAIM__
+              labels:
+                a: b
+                app.kubernetes.io/instance: release
+                app.kubernetes.io/name: xwiki
+              annotations:
+                c: release
+                xwiki.org/migration-xwiki-node-volume: pending
+            spec:
+              accessModes:
+                - "ReadWriteOnce"
+              resources:
+                requests:
+                  storage: "3Gi"
+              storageClassName: fast
+        documentSelector: *configMap
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'name: shared\s+persistentVolumeClaim:\s+claimName: xwiki'
+        documentSelector: *configMap
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'name: shared\s+mountPath: /shared\s+readOnly: true'
+        documentSelector: *configMap
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'nodeSelector:\s+disk: ssd'
+        documentSelector: *configMap
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'runAsUser: 0'
+        documentSelector: *configMap
+  - it: should fill the volumes of the nodes from a custom volume, as the user of XWiki
+    set:
+      cluster.enabled: true
+      persistence.shared.customVolume.nfs.server: server
+      containerSecurityContext.enabled: true
+      securityContext.enabled: true
+    documentSelector: *configMap
+    asserts:
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'name: shared\s+nfs:\s+server: server'
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'fsGroup: 101'
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'runAsUser: 100'
+      - notMatchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'runAsUser: 0'
+  - it: should give the pods of the migrations labels that the Services of XWiki do not select
+    set:
+      cluster.enabled: true
+      persistence.shared.existingClaim: xwiki
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: migrations
+            app.kubernetes.io/instance: release
+            app.kubernetes.io/component: migrations
+        documentSelector:
+          path: kind
+          value: Job
+      - matchRegex:
+          path: data["database-pod.yaml"]
+          pattern: "labels:\\s+app.kubernetes.io/name: migrations\\s+app.kubernetes.io/instance: release\\s+"
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: "labels:\\s+app.kubernetes.io/name: migrations\\s+app.kubernetes.io/instance: release\\s+"
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - notMatchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: "app.kubernetes.io/name: xwiki"
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - notMatchRegex:
+          path: data["database-pod.yaml"]
+          pattern: "app.kubernetes.io/name: xwiki"
+        documentSelector:
+          path: kind
+          value: ConfigMap

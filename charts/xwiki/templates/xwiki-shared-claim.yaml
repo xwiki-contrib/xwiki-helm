@@ -1,0 +1,17 @@
+{{- /* The attachments shared by the XWiki cluster nodes, see persistence.shared */ -}}
+{{- if eq (include "xwiki.persistence.shared" .) "claim" }}
+{{- $shared := .Values.persistence.shared -}}
+{{- $labels := include "xwiki.tplvalues.render" (dict "value" $shared.labels "context" $) | fromYaml -}}
+{{- $annotations := include "xwiki.tplvalues.render" (dict "value" $shared.annotations "context" $) | fromYaml -}}
+{{- $keep := dict "helm.sh/resource-policy" "keep" -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "xwiki.persistence.sharedClaimName" . }}
+  labels:
+    {{- merge (include "xwiki.labels" . | fromYaml) $labels | toYaml | nindent 4 }}
+  annotations:
+    {{- merge $keep $annotations (.Values.commonAnnotations | default dict) | toYaml | nindent 4 }}
+spec:
+  {{- include "xwiki.persistence.claimSpec" (dict "persistence" $shared "context" $) | nindent 2 }}
+{{- end }}

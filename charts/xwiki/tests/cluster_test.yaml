@@ -7,6 +7,7 @@ templates:
   - secrets.yaml
   - xwiki-headless-service.yaml
   - xwiki-sa.yaml
+  - xwiki-shared-claim.yaml
 release:
   name: release
   namespace: ns
@@ -176,40 +177,244 @@ tests:
       - failedTemplate:
           errorPattern: must be dnsPing, kubePing or tcpPing, not "other"
         template: xwiki.yaml
-  - it: should share one volume between the pods by default
-    template: xwiki.yaml
-    documentSelector:
-      path: kind
-      value: StatefulSet
-    asserts:
-      - notExists:
-          path: spec.volumeClaimTemplates
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: xwiki-data
-            persistentVolumeClaim:
-              claimName: xwiki
-  - it: should give each pod its own volume
-    template: xwiki.yaml
+  - it: should give each pod its own volume and share only the attachments
     set:
-      persistence.perPodVolumes: true
+      persistence.size: 2Gi
+      persistence.shared.size: 10Gi
+      global.storageClass: shared-class
     asserts:
       - hasDocuments:
           count: 1
+        template: xwiki.yaml
       - equal:
-          path: spec.volumeClaimTemplates[0].metadata.name
-          value: xwiki-data
+          path: spec.volumeClaimTemplates
+          value:
+            - metadata:
+                name: xwiki-data
+              spec:
+                accessModes:
+                  - ReadWriteOnce
+                resources:
+                  requests:
+                    storage: 2Gi
+                storageClassName: shared-class
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: xwiki-shared
+            persistentVolumeClaim:
+              claimName: release-xwiki-shared
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: xwiki-shared
+            mountPath: /usr/local/xwiki/data/store/file
+            subPath: store/file
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: xwiki-data
+            mountPath: /usr/local/xwiki/data/store
+            subPath: store
+        template: xwiki.yaml
+      - equal:
+          path: metadata.name
+          value: release-xwiki-shared
+        template: xwiki-shared-claim.yaml
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+        template: xwiki-shared-claim.yaml
+      - equal:
+          path: spec
+          value:
+            accessModes:
+              - ReadWriteMany
+            resources:
+              requests:
+                storage: 10Gi
+            storageClassName: shared-class
+        template: xwiki-shared-claim.yaml
+  - it: should customize the claim of the attachments
+    template: xwiki-shared-claim.yaml
+    set:
+      commonAnnotations:
+        common: "1"
+      persistence.shared:
+        storageClass: nfs
+        annotations:
+          a: "{{ .Release.Name }}"
+        labels:
+          b: c
+        selector:
+          matchLabels:
+            volume: attachments
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            a: release
+            common: "1"
+            helm.sh/resource-policy: keep
+      - equal:
+          path: metadata.labels.b
+          value: c
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: release
+      - equal:
+          path: spec.storageClassName
+          value: nfs
+      - equal:
+          path: spec.selector.matchLabels.volume
+          value: attachments
+  - it: should share the attachments in an existing claim
+    set:
+      persistence.shared.existingClaim: xwiki
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: xwiki-shared
+            persistentVolumeClaim:
+              claimName: xwiki
+        template: xwiki.yaml
+      - hasDocuments:
+          count: 0
+        template: xwiki-shared-claim.yaml
+  - it: should share the attachments in a custom volume
+    set:
+      persistence.shared.customVolume:
+        nfs:
+          server: nfs.example.com
+          path: /exports/xwiki
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: xwiki-shared
+            nfs:
+              server: nfs.example.com
+              path: /exports/xwiki
+        template: xwiki.yaml
+      - hasDocuments:
+          count: 0
+        template: xwiki-shared-claim.yaml
+  - it: should not share a volume when the attachments are in S3
+    set:
+      customConfigs:
+        xwiki.properties:
+          store.blobStoreType: s3
+    asserts: &notShared
+      - hasDocuments:
+          count: 0
+        template: xwiki-shared-claim.yaml
       - notContains:
           path: spec.template.spec.volumes
           any: true
           content:
+            name: xwiki-shared
+        template: xwiki.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          any: true
+          content:
+            name: xwiki-shared
+        template: xwiki.yaml
+      - equal:
+          path: spec.volumeClaimTemplates[0].metadata.name
+          value: xwiki-data
+        template: xwiki.yaml
+  - it: should not share a volume when the administrator has an own directory for the attachments
+    set:
+      customConfigs:
+        xwiki.properties:
+          store.file.directory: /shared/file
+    asserts: *notShared
+  - it: should not share a volume when an extra volume already contains the attachments
+    set:
+      extraVolumeMounts:
+        - name: nfs
+          mountPath: /usr/local/xwiki/data/store/file
+    asserts: *notShared
+  - it: should not share a volume when the persistence is disabled
+    template: xwiki.yaml
+    set:
+      persistence.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
             name: xwiki-data
-  - it: should reject per-pod volumes without a StatefulSet
+            emptyDir: {}
+      - notExists:
+          path: spec.volumeClaimTemplates
+      - notContains:
+          path: spec.template.spec.volumes
+          any: true
+          content:
+            name: xwiki-shared
+  - it: should share a volume when the directory of the attachments is the default one
+    template: xwiki-shared-claim.yaml
+    set:
+      customConfigs:
+        xwiki.properties:
+          store.file.directory: /usr/local/xwiki/data/store/file/
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: should set the owner of the attachments too
+    template: xwiki.yaml
+    set:
+      volumePermissions.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].volumeMounts
+          content:
+            name: xwiki-shared
+            mountPath: /usr/local/xwiki/data/store/file
+            subPath: store/file
+  - it: should not share a volume without cluster
+    set:
+      cluster.enabled: false
+      cluster.replicas: 1
+    asserts: *notShared
+  - it: should ignore perPodVolumes=true
+    template: xwiki.yaml
     set:
       persistence.perPodVolumes: true
+    asserts:
+      - equal:
+          path: spec.volumeClaimTemplates[0].metadata.name
+          value: xwiki-data
+  - it: should reject perPodVolumes=false
+    template: xwiki.yaml
+    set:
+      persistence.perPodVolumes: false
+    asserts:
+      - failedTemplate:
+          errorPattern: perPodVolumes=false is not supported
+  - it: should reject an existing claim for the whole permanent directory
+    template: xwiki.yaml
+    set:
+      persistence.existingClaim: my-claim
+    asserts:
+      - failedTemplate:
+          errorPattern: Use persistence\.shared\.existingClaim
+  - it: should reject a custom volume for the whole permanent directory
+    template: xwiki.yaml
+    set:
+      persistence.customVolume.nfs.server: server
+    asserts:
+      - failedTemplate:
+          errorPattern: persistence\.shared\.customVolume
+  - it: should reject a cluster without a StatefulSet
+    template: xwiki.yaml
+    set:
       workloadStateful: false
     asserts:
       - failedTemplate:
-          errorPattern: perPodVolumes=true requires workloadStateful=true
-        template: xwiki.yaml
+          errorPattern: cluster\.enabled=true requires workloadStateful=true

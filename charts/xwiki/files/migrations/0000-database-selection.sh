@@ -12,18 +12,23 @@ migration_description() {
   echo "Checking that the MySQL of the release is not removed by mistake"
 }
 
-migration_needed() {
-  [ -n "${MYSQL_UNSET:-}" ] && [ "$DB_TYPE" != mysql ] || return 1
-  # "set -e" does not apply here: without this, an error of kubectl would let the upgrade continue
+migration_check() {
+  [ -n "${MYSQL_UNSET:-}" ] && [ "$DB_TYPE" != mysql ] || return 0
   statefulset=$(mysql_statefulset) || fail "Cannot check whether the StatefulSet $RELEASE_NAME-mysql exists"
-  [ -n "$statefulset" ]
-}
-
-migration_apply() {
+  [ -n "$statefulset" ] || return 0
   fail "The release has a MySQL database ($RELEASE_NAME-mysql) that this upgrade would remove, because" \
     "${DB_TYPE:-an external database} is now selected. The data of XWiki may be in this MySQL, and it is not copied" \
     "to the other database: XWiki could start empty. Find the database that XWiki uses now with:" \
     "kubectl -n $NAMESPACE get configmap $FULLNAME -o jsonpath='{.data.DB_HOST}'" \
     "- If it is $RELEASE_NAME-mysql, set mysql.enabled=true and disable the other databases to keep using it." \
     "- Otherwise, set mysql.enabled=false to confirm that MySQL is not used anymore."
+}
+
+# There is only a check, nothing to apply
+migration_needed() {
+  return 1
+}
+
+migration_apply() {
+  :
 }

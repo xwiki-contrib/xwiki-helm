@@ -96,6 +96,125 @@ storageClassName: {{ $storageClass }}
 {{- end -}}
 
 {{/*
+Labels and annotations of the volume of XWiki, empty when there are none
+*/}}
+{{- define "xwiki.persistence.claimMetadata" -}}
+{{- with .Values.persistence.annotations }}
+annotations: {{- include "xwiki.tplvalues.render" (dict "value" . "context" $) | nindent 2 }}
+{{- end }}
+{{- with .Values.persistence.labels }}
+labels: {{- include "xwiki.tplvalues.render" (dict "value" . "context" $) | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{/*
+Specification of a volume claim
+Usage: {{ include "xwiki.persistence.claimSpec" (dict "persistence" .Values.path.to.the.persistence "context" $) }}
+*/}}
+{{- define "xwiki.persistence.claimSpec" -}}
+accessModes:
+{{- range .persistence.accessModes }}
+  - {{ . | quote }}
+{{- end }}
+{{- with .persistence.dataSource }}
+dataSource: {{- include "xwiki.tplvalues.render" (dict "value" . "context" $.context) | nindent 2 }}
+{{- end }}
+resources:
+  requests:
+    storage: {{ .persistence.size | quote }}
+{{- with .persistence.selector }}
+selector: {{- include "xwiki.tplvalues.render" (dict "value" . "context" $.context) | nindent 2 }}
+{{- end }}
+{{ include "xwiki.storageClass" (dict "persistence" .persistence "global" .context.Values.global) }}
+{{- end }}
+
+{{/*
+Rejects the persistence settings that would share the whole permanent directory between the XWiki cluster nodes
+*/}}
+{{- define "xwiki.persistence.validate" -}}
+{{- if .Values.cluster.enabled -}}
+{{- if not .Values.workloadStateful -}}
+{{- fail (print "cluster.enabled=true requires workloadStateful=true: only a StatefulSet can give each XWiki cluster "
+  "node its own volume") -}}
+{{- end -}}
+{{- if eq (toString (get .Values.persistence "perPodVolumes")) "false" -}}
+{{- fail (print "persistence.perPodVolumes=false is not supported: each XWiki cluster node has its own volume and "
+  "shares only the attachments, see persistence.shared. Remove persistence.perPodVolumes") -}}
+{{- end -}}
+{{- if and .Values.persistence.enabled (or .Values.persistence.existingClaim .Values.persistence.customVolume) -}}
+{{- fail (print "persistence.existingClaim and persistence.customVolume would share the whole permanent directory "
+  "between the XWiki cluster nodes. Use persistence.shared.existingClaim or persistence.shared.customVolume to share "
+  "only the attachments") -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Directory of the attachments, of the deleted attachments and of the deleted documents, the default one of XWiki
+*/}}
+{{- define "xwiki.attachments.directory" -}}
+/usr/local/xwiki/data/store/file
+{{- end }}
+
+{{/*
+Whether the administrator configured where the attachments are: in S3, in another directory, or in an extra volume
+(returns "true" or "")
+*/}}
+{{- define "xwiki.attachments.isConfigured" -}}
+{{- $default := include "xwiki.attachments.directory" . -}}
+{{- $properties := get (.Values.customConfigs | default dict) "xwiki.properties" | default dict -}}
+{{- $directory := get $properties "store.file.directory" | default $default | toString | trimSuffix "/" -}}
+{{- $mountPaths := list -}}
+{{- range .Values.extraVolumeMounts -}}
+{{- $mountPaths = append $mountPaths (.mountPath | toString | trimSuffix "/") -}}
+{{- end -}}
+{{- $isS3 := eq (toString (get $properties "store.blobStoreType")) "s3" -}}
+{{- if or $isS3 (ne $directory $default) (has $default $mountPaths) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+Where the volume of the attachments shared by the XWiki cluster nodes comes from: "existingClaim", "customVolume" or
+"claim" (created by the chart). Empty when there is none.
+*/}}
+{{- define "xwiki.persistence.shared" -}}
+{{- if and .Values.cluster.enabled .Values.persistence.enabled -}}
+{{- if .Values.persistence.shared.existingClaim -}}
+existingClaim
+{{- else if .Values.persistence.shared.customVolume -}}
+customVolume
+{{- else if not (include "xwiki.attachments.isConfigured" .) -}}
+claim
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Name of the claim of the attachments shared by the XWiki cluster nodes, empty with a custom volume
+*/}}
+{{- define "xwiki.persistence.sharedClaimName" -}}
+{{- $shared := include "xwiki.persistence.shared" . -}}
+{{- if eq $shared "existingClaim" -}}
+{{- tpl .Values.persistence.shared.existingClaim . -}}
+{{- else if eq $shared "claim" -}}
+{{- printf "%s-shared" (include "xwiki.fullname" .) -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+Definition of the volume of the attachments shared by the XWiki cluster nodes
+*/}}
+{{- define "xwiki.persistence.sharedVolume" -}}
+{{- with include "xwiki.persistence.sharedClaimName" . -}}
+persistentVolumeClaim:
+  claimName: {{ . }}
+{{- else -}}
+{{- toYaml .Values.persistence.shared.customVolume -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Create the name of the service account to use
 */}}
 {{- define "xwiki.serviceAccountName" -}}
@@ -462,13 +581,30 @@ Volume mounts for writable config files copied by the supportReadonly init conta
 {{- end -}}
 
 {{/*
+Volume mounts of the permanent directory. In a cluster, the directory of the attachments is the one of the shared
+volume. The container runtime creates the missing mount points as root, so "store" is also mounted from the volume of
+the node: Kubernetes creates it with the permissions of the volume, and XWiki can write in it without running as root.
+*/}}
+{{- define "xwiki.dataVolumeMounts" -}}
+- name: xwiki-data
+  mountPath: /usr/local/xwiki/data
+{{- if include "xwiki.persistence.shared" . }}
+- name: xwiki-data
+  mountPath: {{ include "xwiki.attachments.directory" . | dir }}
+  subPath: store
+- name: xwiki-shared
+  mountPath: {{ include "xwiki.attachments.directory" . }}
+  subPath: store/file
+{{- end }}
+{{- end -}}
+
+{{/*
 Volume mounts used by the main XWiki container. Reused by extra init
 containers so they see the same data/config/entrypoint volumes (including
 any user-defined extraVolumeMounts).
 */}}
 {{- define "xwiki.volumeMounts" -}}
-- name: xwiki-data
-  mountPath: /usr/local/xwiki/data
+{{ include "xwiki.dataVolumeMounts" . }}
 - name: configmaps
   mountPath: /configmaps
 {{- if and .Values.propertiesSecret.name .Values.propertiesSecret.key }}
@@ -664,8 +800,7 @@ Init Containers
   resources:
     {{- toYaml .Values.resources | nindent 4 }}
   volumeMounts:
-    - name: xwiki-data
-      mountPath: /usr/local/xwiki/data
+    {{- include "xwiki.dataVolumeMounts" . | nindent 4 }}
   {{- end }}
   {{- if .Values.initContainers.database.enabled }}
 - name: wait-for-db
@@ -966,10 +1101,8 @@ They are printed by a shell script, between single quotes: don't use that charac
 {{- if and .Values.ingress.enabled (ne (toString (get (.Values.ingress.annotations | default dict) "nginx.ingress.kubernetes.io/affinity")) "cookie") -}}
 {{- $warnings = append $warnings "The Ingress does not set the cookie affinity of ingress-nginx. Make sure that your ingress controller sends each visitor to the same XWiki node." -}}
 {{- end -}}
-{{- if and .Values.workloadStateful .Values.persistence.enabled .Values.persistence.perPodVolumes -}}
-{{- if not (or (get $properties "store.file.directory") (eq (toString (get $properties "store.blobStoreType")) "s3")) -}}
-{{- $warnings = append $warnings "persistence.perPodVolumes=true without a shared attachment store (store.file.directory or S3) in customConfigs: each node only has the attachments uploaded to it." -}}
-{{- end -}}
+{{- if not (or .Values.persistence.enabled (include "xwiki.attachments.isConfigured" .)) -}}
+{{- $warnings = append $warnings "persistence.enabled=false without a shared attachment store (store.file.directory or S3) in customConfigs: each node only has the attachments uploaded to it." -}}
 {{- end -}}
 {{- else if gt (int .Values.cluster.replicas) 1 -}}
 {{- $warnings = append $warnings "cluster.replicas is above 1 but cluster.enabled=false: the nodes do not tell each other about their changes and show outdated content." -}}
@@ -991,13 +1124,14 @@ Name of the resources running the migrations
 {{- end }}
 
 {{/*
-Whether the migrations run: migrations.enabled when set, otherwise only when the chart deploys the database, or when
-mysql.enabled is unset (see files/migrations/0000-database-selection.sh) (returns "true" or "")
+Whether the migrations run: migrations.enabled when set, otherwise only when the chart deploys a resource that they may
+have to migrate, or when mysql.enabled is unset (see files/migrations/0000-database-selection.sh) (returns "true" or "")
 */}}
 {{- define "xwiki.migrations.enabled" -}}
 {{- $enabled := .Values.migrations.enabled -}}
 {{- if or (kindIs "invalid" $enabled) (and (kindIs "string" $enabled) (eq $enabled "")) -}}
-{{- if or (include "xwiki.database.type" .) (include "xwiki.database.mysql.isUnset" .) -}}true{{- end -}}
+{{- $database := or (include "xwiki.database.type" .) (include "xwiki.database.mysql.isUnset" .) -}}
+{{- if or $database .Values.cluster.enabled -}}true{{- end -}}
 {{- else if $enabled -}}
 true
 {{- end -}}
@@ -1008,6 +1142,16 @@ Labels of the resources running the migrations
 */}}
 {{- define "xwiki.migrations.labels" -}}
 {{ include "xwiki.labels" . }}
+app.kubernetes.io/component: migrations
+{{- end }}
+
+{{/*
+Labels of the pods of the migrations: not the labels of XWiki, which its Services, its PodDisruptionBudget, its
+PodMonitor and the discovery of the cluster nodes (KUBE_PING) select
+*/}}
+{{- define "xwiki.migrations.podLabels" -}}
+app.kubernetes.io/name: migrations
+app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: migrations
 {{- end }}
 
@@ -1069,7 +1213,7 @@ kind: Pod
 metadata:
   name: __NAME__
   labels:
-    {{- include "xwiki.migrations.labels" . | nindent 4 }}
+    {{- include "xwiki.migrations.podLabels" . | nindent 4 }}
 spec:
   restartPolicy: Never
   {{- include "xwiki.migrations.podSpec" . | nindent 2 }}
@@ -1120,6 +1264,113 @@ spec:
         - name: migrations
           mountPath: /migrations
   volumes:
+    - name: volume
+      persistentVolumeClaim:
+        claimName: __CLAIM__
+    - name: migrations
+      configMap:
+        name: {{ include "xwiki.migrations.fullname" . }}
+{{- end }}
+
+{{/*
+Claim of the volume of a XWiki cluster node, identical to the one that the StatefulSet creates from its
+volumeClaimTemplates (with the labels of its selector). It is annotated as not filled yet, see
+files/migrations/0004-xwiki-node-volumes.sh.
+*/}}
+{{- define "xwiki.migrations.nodeClaim" -}}
+{{- $metadata := include "xwiki.persistence.claimMetadata" . | fromYaml -}}
+{{- $labels := merge (include "xwiki.selectorLabels" . | fromYaml) ($metadata.labels | default dict) -}}
+{{- $pending := dict "xwiki.org/migration-xwiki-node-volume" "pending" -}}
+{{- $annotations := merge $pending ($metadata.annotations | default dict) -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: __CLAIM__
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+  annotations:
+    {{- toYaml $annotations | nindent 4 }}
+spec:
+  {{- include "xwiki.persistence.claimSpec" (dict "persistence" .Values.persistence "context" .) | nindent 2 }}
+{{- end }}
+
+{{/*
+Template of the pods of the migrations filling the volume of a XWiki cluster node (mounted on /volume) from the volume
+that the nodes shared (mounted on /shared). It is scheduled like XWiki, since a volume can be created where its first
+pod runs. It runs as XWiki when XWiki doesn't run as root, otherwise as root to keep the owner of the files. See run_pod
+in files/migrations/lib.sh.
+*/}}
+{{- define "xwiki.migrations.xwikiPod" -}}
+apiVersion: v1
+kind: Pod
+metadata:
+  name: __NAME__
+  labels:
+    {{- include "xwiki.migrations.podLabels" . | nindent 4 }}
+spec:
+  restartPolicy: Never
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+  {{- range . }}
+    - name: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  {{- with .Values.nodeSelector }}
+  nodeSelector:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with (.Values.affinity | default dict).nodeAffinity }}
+  affinity:
+    nodeAffinity:
+      {{- toYaml . | nindent 6 }}
+  {{- end }}
+  {{- with .Values.tolerations }}
+  tolerations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- if .Values.securityContext.enabled }}
+  securityContext:
+    {{- omit .Values.securityContext "enabled" | toYaml | nindent 4 }}
+  {{- end }}
+  containers:
+    - name: migration
+      image: {{ include "xwiki.migrations.image" . | quote }}
+      imagePullPolicy: {{ .Values.migrations.image.pullPolicy }}
+      command: ["/bin/sh", "/migrations/__SCRIPT__"]
+      securityContext:
+        {{- if and .Values.containerSecurityContext.enabled (not .Values.volumePermissions.enabled) }}
+        {{- omit .Values.containerSecurityContext "enabled" | toYaml | nindent 8 }}
+        {{- else }}
+        runAsUser: 0
+        runAsNonRoot: false
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+          add:
+            # To read all the files and to keep their owner and permissions
+            - CHOWN
+            - DAC_OVERRIDE
+            - FOWNER
+            - FSETID
+        seccompProfile:
+          type: RuntimeDefault
+        {{- end }}
+      {{- with .Values.migrations.resources }}
+      resources:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      volumeMounts:
+        - name: shared
+          mountPath: /shared
+          readOnly: true
+        - name: volume
+          mountPath: /volume
+        - name: migrations
+          mountPath: /migrations
+  volumes:
+    - name: shared
+      {{- include "xwiki.persistence.sharedVolume" . | nindent 6 }}
     - name: volume
       persistentVolumeClaim:
         claimName: __CLAIM__

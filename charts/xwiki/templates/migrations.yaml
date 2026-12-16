@@ -5,6 +5,8 @@ kept for investigation otherwise).
 */ -}}
 {{- if include "xwiki.migrations.enabled" . }}
 {{- $fullName := include "xwiki.migrations.fullname" . -}}
+{{- /* The volumes of the XWiki cluster nodes can only be filled from a volume that exists */ -}}
+{{- $fillsNodeVolumes := has (include "xwiki.persistence.shared" .) (list "existingClaim" "customVolume") -}}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -26,6 +28,19 @@ rules:
   - apiGroups: ["apps"]
     resources: ["statefulsets", "controllerrevisions"]
     verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: [{{ include "xwiki.fullname" . | quote }}]
+    verbs: ["get"{{ if $fillsNodeVolumes }}, "list", "watch", "delete"{{ end }}]
+  {{- if $fillsNodeVolumes }}
+  - apiGroups: ["apps"]
+    resources: ["statefulsets/scale", "deployments/scale"]
+    resourceNames: [{{ include "xwiki.fullname" . | quote }}]
+    verbs: ["get", "patch", "update"]
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["create"]
+  {{- end }}
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch", "create", "delete"]
@@ -71,6 +86,13 @@ data:
   database-pod.yaml: |
     {{- include "xwiki.migrations.databasePod" . | nindent 4 }}
   {{- end }}
+  {{- if $fillsNodeVolumes }}
+  # Claim of the volume of a XWiki cluster node, and template of the pods filling it
+  xwiki-node-claim.yaml: |
+    {{- include "xwiki.migrations.nodeClaim" . | nindent 4 }}
+  xwiki-pod.yaml: |
+    {{- include "xwiki.migrations.xwikiPod" . | nindent 4 }}
+  {{- end }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -86,7 +108,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "xwiki.migrations.labels" . | nindent 8 }}
+        {{- include "xwiki.migrations.podLabels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ $fullName }}
       restartPolicy: Never
@@ -117,6 +139,14 @@ spec:
               value: {{ ternary (include "xwiki.postgresql.major" .) "" (eq (include "xwiki.database.type" .) "postgresql") | quote }}
             - name: MYSQL_UNSET
               value: {{ include "xwiki.database.mysql.isUnset" . | quote }}
+            - name: XWIKI_CLUSTER
+              value: {{ .Values.cluster.enabled | quote }}
+            - name: XWIKI_REPLICAS
+              value: {{ .Values.cluster.replicas | quote }}
+            - name: XWIKI_SHARED
+              value: {{ include "xwiki.persistence.shared" . | quote }}
+            - name: XWIKI_SHARED_CLAIM
+              value: {{ include "xwiki.persistence.sharedClaimName" . | quote }}
             - name: SKIP
               value: {{ join " " .Values.migrations.skip | quote }}
             - name: STEP_TIMEOUT

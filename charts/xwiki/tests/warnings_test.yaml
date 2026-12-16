@@ -35,7 +35,7 @@ tests:
     set:
       cluster.enabled: true
       cluster.replicas: 2
-      persistence.perPodVolumes: true
+      persistence.enabled: false
       ingress.enabled: true
       ingress.annotations: null
     asserts:
@@ -56,11 +56,7 @@ tests:
       cluster.enabled: true
       cluster.replicas: 2
       solr.enabled: true
-      persistence.perPodVolumes: true
       ingress.enabled: true
-      customConfigs:
-        xwiki.properties:
-          store.file.directory: /shared/file
     asserts:
       - matchRegexRaw:
           pattern: clustering is experimental
@@ -136,7 +132,7 @@ tests:
     template: NOTES.txt
     set:
       cluster.enabled: true
-      persistence.perPodVolumes: true
+      persistence.enabled: false
       customConfigs:
         xwiki.properties:
           solr.type: remote

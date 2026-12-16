@@ -7,6 +7,11 @@
 #   DB_TYPE, DB_FULLNAME               database deployed by the chart (mariadb, mysql or postgresql), empty with an external one
 #   DB_MAJOR                           major version of the PostgreSQL image deployed by the chart, empty otherwise
 #   MYSQL_UNSET                        "true" when mysql.enabled is left unset, empty otherwise
+#   XWIKI_CLUSTER                      whether XWiki is a cluster: "true" or "false"
+#   XWIKI_REPLICAS                     number of XWiki nodes
+#   XWIKI_SHARED                       origin of the volume of the attachments shared by the nodes of a cluster:
+#                                      existingClaim, customVolume or claim (created by the chart), empty without volume
+#   XWIKI_SHARED_CLAIM                 claim of this volume, empty with customVolume
 #   SKIP                               identifiers of the migrations to skip, separated by spaces
 #   STEP_TIMEOUT                       maximum duration of a step (e.g. waiting for a pod), in seconds
 
