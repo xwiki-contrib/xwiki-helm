@@ -4,6 +4,7 @@ templates:
   - configmaps.yaml
   - initialization-configmaps.yaml
   - initialization-secrets.yaml
+  - secrets.yaml
 tests:
   - it: testing default values
     documentIndex: 0
@@ -20,6 +21,31 @@ tests:
       - isNotEmpty:
           path: spec.template.metadata.annotations["checksum/initialization-secrets"]
         template: xwiki.yaml
+  - it: should restart XWiki when the Secret of the chart changes
+    template: xwiki.yaml
+    set:
+      customConfigsSecrets:
+        xwiki.cfg:
+          xwiki.superadminpassword:
+            value: secret
+    asserts:
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/secrets"]
+          pattern: ^[0-9a-f]{64}$
+      # Not the checksum of the template when it creates no Secret
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/secrets"]
+          value: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
+  - it: should be rendered without the Secret of the chart
+    template: xwiki.yaml
+    set:
+      externalDB.customKeyRef.enabled: true
+      externalDB.customKeyRef.name: custom-secret
+      externalDB.customKeyRef.key: custom-key
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/secrets"]
+          value: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
   - it: should use custom image
     set:
       image.tag: latest

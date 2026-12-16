@@ -9,6 +9,7 @@ templates:
   - istio.yaml
   - poddisruptionbudget.yaml
   - podmonitor.yaml
+  - secrets.yaml
   - xwiki.yaml
 tests:
   - it: should set several common annotations on every resource

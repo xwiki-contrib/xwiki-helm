@@ -4,6 +4,7 @@ templates:
   - configmaps.yaml
   - initialization-configmaps.yaml
   - initialization-secrets.yaml
+  - secrets.yaml
   - xwiki-headless-service.yaml
   - xwiki-sa.yaml
 release:
