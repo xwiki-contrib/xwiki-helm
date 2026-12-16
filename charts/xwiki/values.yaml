@@ -377,6 +377,11 @@ solr:
   extraEnvVars: []
     # - name: FOO
     #   value: "bar"
+    # - name: SOLR_PASSWORD
+    #   valueFrom:
+    #     secretKeyRef:
+    #       name: solr
+    #       key: password
   resources: {}
   # Init container installing the Solr cores. By default it runs in the XWiki image and installs the cores bundled
   # with the version of XWiki in use.

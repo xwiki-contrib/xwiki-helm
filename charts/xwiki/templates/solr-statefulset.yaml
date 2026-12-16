@@ -35,7 +35,11 @@ spec:
           env:
           {{- range .Values.solr.extraEnvVars }}
             - name: {{ .name  }}
+            {{- if hasKey . "valueFrom" }}
+              valueFrom: {{- toYaml .valueFrom | nindent 16 }}
+            {{- else }}
               value: {{ .value | quote }}
+            {{- end }}
           {{- end }}
             - name: SOLR_MAJOR_VERSION
               value: {{ include "solr.majorVersion" . | quote }}
@@ -120,7 +124,11 @@ spec:
           {{- end }}
           {{- range .Values.solr.extraEnvVars }}
             - name: {{ .name  }}
+            {{- if hasKey . "valueFrom" }}
+              valueFrom: {{- toYaml .valueFrom | nindent 16 }}
+            {{- else }}
               value: {{ .value | quote }}
+            {{- end }}
           {{- end }}
           {{- end }}
           ports:

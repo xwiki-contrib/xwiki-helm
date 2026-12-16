@@ -211,6 +211,74 @@ tests:
             name: SOLR_MAJOR_VERSION
             value: "10"
         template: solr-statefulset.yaml
+  - it: should support value and valueFrom in extraEnvVars
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.extraEnvVars:
+        - name: FOO
+          value: bar
+        - name: NUMBER
+          value: 8
+        - name: BOOLEAN
+          value: false
+        - name: SOLR_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: solr
+              key: password
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: SOLR_MODULES
+              value: analysis-extras
+            - name: FOO
+              value: bar
+            - name: NUMBER
+              value: "8"
+            - name: BOOLEAN
+              value: "false"
+            - name: SOLR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: solr
+                  key: password
+      - equal:
+          path: spec.template.spec.initContainers[0].env
+          value:
+            - name: FOO
+              value: bar
+            - name: NUMBER
+              value: "8"
+            - name: BOOLEAN
+              value: "false"
+            - name: SOLR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: solr
+                  key: password
+            - name: SOLR_MAJOR_VERSION
+              value: "9"
+  - it: should not set SOLR_MODULES twice when it is read from a ConfigMap
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.extraEnvVars:
+        - name: SOLR_MODULES
+          valueFrom:
+            configMapKeyRef:
+              name: solr
+              key: modules
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: SOLR_MODULES
+              valueFrom:
+                configMapKeyRef:
+                  name: solr
+                  key: modules
   - it: test affinity, selector and tolerations
     set:
       solr.enabled: true
