@@ -52,6 +52,7 @@ tests:
   - it: should only say that clustering is experimental when the cluster is complete
     template: NOTES.txt
     set:
+      image.tag: 18.4.5-postgres-tomcat
       cluster.enabled: true
       cluster.replicas: 2
       solr.enabled: true
@@ -64,7 +65,73 @@ tests:
       - matchRegexRaw:
           pattern: clustering is experimental
       - notMatchRegexRaw:
-          pattern: (Solr|affinity|attachment store)
+          pattern: (Solr|affinity|attachment store|image\.tag)
+  - it: should warn about a cluster without an image tag
+    set:
+      cluster.enabled: true
+    asserts:
+      - matchRegexRaw:
+          pattern: "(?m)^WARNING: image\\.tag is not a full version"
+        template: NOTES.txt
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: "(?m)^echo >&2 'WARNING: image\\.tag is not a full version[^']*'$"
+        template: initialization-secrets.yaml
+  - it: should warn about a cluster using a major version
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      image.tag: 18-postgres-tomcat
+    asserts:
+      - matchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should warn about a cluster using a minor version
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      image.tag: 18.4-postgres-tomcat
+    asserts:
+      - matchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should warn about a cluster using a version parsed as a number
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      image.tag: 18.4
+    asserts:
+      - matchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should warn about a cluster using the LTS version
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      image.tag: lts-mysql-tomcat
+    asserts:
+      - matchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should warn about a cluster using the stable version
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      image.tag: stable
+    asserts:
+      - matchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should not warn about a cluster using a full version
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      image.tag: 18.4.5
+    asserts:
+      - notMatchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should not warn about the image tag without clustering
+    template: NOTES.txt
+    set:
+      image.tag: stable
+    asserts:
+      - notMatchRegexRaw:
+          pattern: image\.tag
   - it: should accept a remote Solr and an S3 store set in customConfigs
     template: NOTES.txt
     set:

@@ -940,6 +940,10 @@ They are printed by a shell script, between single quotes: don't use that charac
 {{- end -}}
 {{- if .Values.cluster.enabled -}}
 {{- $warnings = append $warnings "XWiki clustering is experimental in this chart (1.x). Test your setup before relying on it." -}}
+{{- if not (regexMatch "^[0-9]+\\.[0-9]+\\.[0-9]+" (toString .Values.image.tag)) -}}
+{{- $message := "image.tag is not a full version (e.g. 18.4.5-postgres-tomcat)" -}}
+{{- $warnings = append $warnings (printf "%s: the cluster nodes can run different versions of XWiki." $message) -}}
+{{- end -}}
 {{- if not (or .Values.solr.enabled (eq (toString (get $properties "solr.type")) "remote")) -}}
 {{- $warnings = append $warnings "The cluster uses the embedded Solr (solr.enabled=false): each node keeps its own notifications, activity stream and ratings." -}}
 {{- end -}}
