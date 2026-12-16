@@ -46,8 +46,8 @@ spec:
         {{- include "xwiki.initSupportReadonly" . | nindent 8 }}
         {{- include "xwiki.initContainersSecrets" . | nindent 8 }}
         {{- include "xwiki.extraInitContainers" . | nindent 8 }}
-      {{- if or .Values.initContainers.database.enabled .Values.initContainers.solr.enabled (and .Values.volumePermissions.enabled .Values.persistence.enabled) }}
-        {{- include "xwiki.initContainers" . | nindent 8 }}
+      {{- with include "xwiki.initContainers" . | trim }}
+        {{- . | nindent 8 }}
       {{- end }}
       containers:
         - name: {{ .Chart.Name }}

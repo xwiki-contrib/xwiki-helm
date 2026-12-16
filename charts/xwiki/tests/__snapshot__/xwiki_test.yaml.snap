@@ -161,14 +161,16 @@ should create a solr init container:
       - -c
       - |
         echo "Starting init container: wait-for-solr"
-        for i in $(seq 1 30); do
-          if curl --silent --connect-timeout "15000" "$SOLR_BASEURL/admin/info/system" | grep '"status":0'; then
+        for i in $(seq 1 "${SOLR_CHECK_RETRIES:-120}"); do
+          # XWiki does the same request when it starts, and needs the version of Solr
+          if curl --silent --show-error --fail --max-time "${SOLR_CHECK_TIMEOUT:-5}" \
+              "${SOLR_BASEURL%/}/admin/info/system?wt=json&indent=on" | grep '"solr-impl-version"'; then
             echo "Solr is ready!"
             echo "Finished init container: wait-for-solr"
             exit 0
           fi
-          echo "Waiting for Solr..."
-          sleep 1
+          echo "Waiting for Solr... (attempt $i)"
+          sleep "${SOLR_CHECK_INTERVAL:-5}"
         done
         echo "Solr is not ready!"
         echo "Finished init container: wait-for-solr"
@@ -179,6 +181,12 @@ should create a solr init container:
           configMapKeyRef:
             key: SOLR_BASEURL
             name: RELEASE-NAME-xwiki
+      - name: SOLR_CHECK_RETRIES
+        value: "120"
+      - name: SOLR_CHECK_INTERVAL
+        value: "5"
+      - name: SOLR_CHECK_TIMEOUT
+        value: "5"
     image: xwiki:lts-mysql-tomcat
     name: wait-for-solr
     resources: {}

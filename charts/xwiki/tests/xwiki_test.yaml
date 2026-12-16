@@ -190,6 +190,140 @@ tests:
       - matchSnapshot:
           path: spec.template.spec.initContainers[1]
         template: xwiki.yaml
+  - it: should wait by default for the Solr deployed by the chart
+    set:
+      solr.enabled: true
+    template: xwiki.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          value:
+            - name: SOLR_BASEURL
+              valueFrom:
+                configMapKeyRef:
+                  name: RELEASE-NAME-xwiki
+                  key: SOLR_BASEURL
+            - name: SOLR_CHECK_RETRIES
+              value: "120"
+            - name: SOLR_CHECK_INTERVAL
+              value: "5"
+            - name: SOLR_CHECK_TIMEOUT
+              value: "5"
+  - it: should not wait by default for an external Solr
+    set:
+      customConfigs:
+        xwiki.properties:
+          solr.type: remote
+          solr.remote.baseURL: http://solr.example.com/solr
+    template: xwiki.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")]
+  - it: should not wait for Solr when it is disabled
+    set:
+      solr.enabled: true
+      initContainers.solr.enabled: false
+    template: xwiki.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")]
+  - it: should wait for Solr with the configured image, attempts and durations
+    set:
+      solr.enabled: true
+      initContainers.solr.image: my-image:1.0
+      initContainers.solr.retries: 10
+      initContainers.solr.retryInterval: 20
+      initContainers.solr.timeout: 30
+    template: xwiki.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].image
+          value: my-image:1.0
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_CHECK_RETRIES
+            value: "10"
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_CHECK_INTERVAL
+            value: "20"
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_CHECK_TIMEOUT
+            value: "30"
+  - it: should wait for the external Solr of customConfigs
+    set:
+      initContainers.solr.enabled: true
+      customConfigs:
+        xwiki.properties:
+          solr.type: remote
+          solr.remote.baseURL: http://solr.example.com/solr
+    template: xwiki.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_BASEURL
+            value: http://solr.example.com/solr
+  - it: should wait for the external Solr of a custom secret
+    set:
+      initContainers.solr.enabled: true
+      customConfigsSecrets:
+        xwiki.properties:
+          solr.remote.baseURL:
+            secret:
+              name: my-secret
+              key: my-key
+    template: xwiki.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_BASEURL
+            valueFrom:
+              secretKeyRef:
+                name: my-secret
+                key: my-key
+  - it: should read from the secret of the chart the URL of the external Solr set in customConfigsSecrets
+    set:
+      initContainers.solr.enabled: true
+      customConfigsSecrets:
+        xwiki.properties:
+          solr.remote.baseURL:
+            value: http://user:pass@solr.example.com/solr
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_BASEURL
+            valueFrom:
+              secretKeyRef:
+                name: RELEASE-NAME-xwiki
+                key: solr_remote_baseURL
+        template: xwiki.yaml
+      - equal:
+          path: data.solr_remote_baseURL
+          value: http://user:pass@solr.example.com/solr
+          decodeBase64: true
+        template: secrets.yaml
+      - notExists:
+          path: data.SOLR_BASEURL
+        template: configmaps.yaml
+  - it: should use the security context of the XWiki container to wait for Solr
+    set:
+      solr.enabled: true
+      containerSecurityContext.enabled: true
+      containerSecurityContext.runAsUser: 999
+    template: xwiki.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].securityContext.runAsUser
+          value: 999
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].securityContext.enabled
   - it: should create an external db init container for mysql
     set:
       externalDB.customKeyRef.enabled: true

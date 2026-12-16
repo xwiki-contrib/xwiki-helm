@@ -109,3 +109,9 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: (?s)workloadStateful=false.+embedded Solr.+autoscaling\.enabled=true
+  - it: should reject waiting for a Solr whose URL is unknown
+    set:
+      initContainers.solr.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: initContainers\.solr\.enabled=true is not supported .+ Set solr\.remote\.baseURL

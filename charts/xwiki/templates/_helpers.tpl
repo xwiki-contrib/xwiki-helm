@@ -553,6 +553,52 @@ PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST{{ if $port }} -p $DB_PORT{{ end }
 {{- end }}
 
 {{/*
+Whether an init container waits for Solr: initContainers.solr.enabled when set, otherwise only for the Solr deployed by
+the chart (returns "true" or "")
+*/}}
+{{- define "xwiki.initContainer.solr.enabled" -}}
+{{- $enabled := .Values.initContainers.solr.enabled -}}
+{{- if or (kindIs "invalid" $enabled) (eq (toString $enabled) "") -}}
+{{- if .Values.solr.enabled -}}true{{- end -}}
+{{- else if $enabled -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+Environment variable SOLR_BASEURL of the init container waiting for Solr, with the URL that XWiki uses: the last one set
+by the entrypoint. It is read from the Secret that contains it when it is set in customConfigsSecrets. Empty when there
+is no URL.
+*/}}
+{{- define "xwiki.initContainer.solr.baseURL" -}}
+{{- $property := "solr.remote.baseURL" -}}
+{{- $configs := get (.Values.customConfigs | default dict) "xwiki.properties" | default dict -}}
+{{- $secrets := get (.Values.customConfigsSecrets | default dict) "xwiki.properties" | default dict -}}
+{{- if get $secrets $property -}}
+{{- $entry := get $secrets $property -}}
+- name: SOLR_BASEURL
+  valueFrom:
+    secretKeyRef:
+      {{- if include "xwiki.secretEntry.isExternal" $entry }}
+      name: {{ $entry.secret.name | quote }}
+      key: {{ $entry.secret.key | quote }}
+      {{- else }}
+      name: {{ include "xwiki.fullname" . | quote }}
+      key: {{ regexReplaceAll "\\W+" $property "_" | quote }}
+      {{- end }}
+{{- else if get $configs $property -}}
+- name: SOLR_BASEURL
+  value: {{ get $configs $property | quote }}
+{{- else if .Values.solr.enabled -}}
+- name: SOLR_BASEURL
+  valueFrom:
+    configMapKeyRef:
+      name: {{ include "xwiki.fullname" . }}
+      key: SOLR_BASEURL
+{{- end -}}
+{{- end }}
+
+{{/*
 Application server base path (tomcat or jetty).
 */}}
 {{- define "xwiki.asPath" -}}
@@ -882,7 +928,7 @@ Init Containers
       echo "Finished init container: wait-for-db"
       exit 1
   {{- end }}
-  {{- if .Values.initContainers.solr.enabled }}
+  {{- if include "xwiki.initContainer.solr.enabled" . }}
 - name: wait-for-solr
   {{- if .Values.initContainers.solr.image }}
   image: {{ .Values.initContainers.solr.image }}
@@ -894,14 +940,16 @@ Init Containers
     - -c
     - |
       echo "Starting init container: wait-for-solr"
-      for i in $(seq 1 30); do
-        if curl --silent --connect-timeout "15000" "$SOLR_BASEURL/admin/info/system" | grep '"status":0'; then
+      for i in $(seq 1 "${SOLR_CHECK_RETRIES:-120}"); do
+        # XWiki does the same request when it starts, and needs the version of Solr
+        if curl --silent --show-error --fail --max-time "${SOLR_CHECK_TIMEOUT:-5}" \
+            "${SOLR_BASEURL%/}/admin/info/system?wt=json&indent=on" | grep '"solr-impl-version"'; then
           echo "Solr is ready!"
           echo "Finished init container: wait-for-solr"
           exit 0
         fi
-        echo "Waiting for Solr..."
-        sleep 1
+        echo "Waiting for Solr... (attempt $i)"
+        sleep "${SOLR_CHECK_INTERVAL:-5}"
       done
       echo "Solr is not ready!"
       echo "Finished init container: wait-for-solr"
@@ -909,6 +957,9 @@ Init Containers
   {{- if .Values.initContainers.solr.containerSecurityContext.enabled }}
   securityContext:
     {{- omit .Values.initContainers.solr.containerSecurityContext "enabled" | toYaml | nindent 4 }}
+  {{- else if .Values.containerSecurityContext.enabled }}
+  securityContext:
+    {{- omit .Values.containerSecurityContext "enabled" | toYaml | nindent 4 }}
   {{- end }}
   {{- if .Values.initContainers.solr.resources }}
   resources:
@@ -918,11 +969,13 @@ Init Containers
     {{- toYaml .Values.resources | nindent 4 }}
   {{- end }}
   env:
-    - name: SOLR_BASEURL
-      valueFrom:
-        configMapKeyRef:
-          name: {{ include "xwiki.fullname" . }}
-          key: SOLR_BASEURL
+    {{- include "xwiki.initContainer.solr.baseURL" . | nindent 4 }}
+    - name: SOLR_CHECK_RETRIES
+      value: {{ .Values.initContainers.solr.retries | default 120 | quote }}
+    - name: SOLR_CHECK_INTERVAL
+      value: {{ .Values.initContainers.solr.retryInterval | default 5 | quote }}
+    - name: SOLR_CHECK_TIMEOUT
+      value: {{ .Values.initContainers.solr.timeout | default 5 | quote }}
   {{- end }}
 {{- end }}
 
@@ -1159,6 +1212,11 @@ Rejects the settings that cannot give a working XWiki: all the messages are show
 {{- if .Values.autoscaling.enabled -}}
 {{- $errors = append $errors (print "autoscaling.enabled=true is not supported: the number of XWiki nodes cannot "
   "follow the load. Set autoscaling.enabled=false, and a fixed number of nodes with cluster.replicas.") -}}
+{{- end -}}
+{{- if and (include "xwiki.initContainer.solr.enabled" .) (not (include "xwiki.initContainer.solr.baseURL" .)) -}}
+{{- $errors = append $errors (print "initContainers.solr.enabled=true is not supported without the URL of Solr: the "
+  "init container would not know which server to wait for. Set solr.remote.baseURL in customConfigs or "
+  "customConfigsSecrets (xwiki.properties), or leave initContainers.solr.enabled unset.") -}}
 {{- end -}}
 {{- if $errors -}}
 {{- fail (printf "\n%s" (join "\n" $errors)) -}}

@@ -706,9 +706,22 @@ initContainers:
       runAsUser: 0
       seccompProfile:
         type: "RuntimeDefault"
+  # Wait for Solr before starting XWiki: when XWiki starts first, the changes of the pages are not recorded (event
+  # stream, notifications) until XWiki is restarted, and they are lost.
   solr:
-    enabled: false
+    # When unset (null), it is enabled only for the Solr deployed by the chart (solr.enabled: true). Set it to true to
+    # also wait for an external Solr, whose URL is then read from solr.remote.baseURL in customConfigs or
+    # customConfigsSecrets (xwiki.properties). Set it to false to never wait.
+    enabled: null
+    # Image of the init container, which needs a shell, curl and grep. The XWiki image by default.
     image: ""
+    # Number of attempts and, in seconds, the pause between two of them and the maximum duration of each one. By default
+    # XWiki waits 10 minutes: Solr needs more than 1 minute to be reachable through its Service (see solr.probes), and a
+    # new Kubernetes node first downloads more than 1 GB of images (Solr, and XWiki to install the cores). After the
+    # last attempt, Kubernetes restarts the init container: XWiki never starts before Solr.
+    retries: 120
+    retryInterval: 5
+    timeout: 5
     # Resource requests/limits for the wait-for-solr init container.
     # If not set, inherits from the main XWiki container resources.
     resources: {}
