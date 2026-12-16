@@ -70,7 +70,11 @@ spec:
           {{- end }}
           {{- range .Values.extraEnvVars }}
             - name: {{ .name  }}
+            {{- if hasKey . "valueFrom" }}
+              valueFrom: {{- toYaml .valueFrom | nindent 16 }}
+            {{- else }}
               value: {{ .value | quote }}
+            {{- end }}
           {{- end }}
           {{ include "xwiki.database.env" . | indent 12 }}
           {{- if .Values.solr.enabled }}
