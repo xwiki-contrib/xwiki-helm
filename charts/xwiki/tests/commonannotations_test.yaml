@@ -1,0 +1,32 @@
+suite: test common annotations
+templates:
+  - configmaps.yaml
+  - hpa.yaml
+  - initialization-configmaps.yaml
+  - initialization-secrets.yaml
+  - istio-certificate.yaml
+  - istio-gateway.yaml
+  - istio.yaml
+  - poddisruptionbudget.yaml
+  - podmonitor.yaml
+  - xwiki.yaml
+tests:
+  - it: should set several common annotations on every resource
+    set:
+      commonAnnotations:
+        first: a
+        second: b
+      autoscaling.enabled: true
+      istio.enabled: true
+      istio.gateway.enabled: true
+      istio.tls.enabled: true
+      istio.tls.certificate.enabled: true
+      podDisruptionBudget.enabled: true
+      prometheus.javaagent.enabled: true
+      prometheus.podmonitor.enabled: true
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            first: a
+            second: b

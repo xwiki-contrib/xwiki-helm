@@ -4,10 +4,10 @@ metadata:
   name: {{ (include "xwiki.initScripts" .) }}
   labels:
     {{- include "xwiki.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
   annotations:
-    {{- if .Values.commonAnnotations }}
-    {{ .Values.commonAnnotations | toYaml | indent 4 }}
-    {{- end }}
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 data:
   {{- if .Values.logback.enabled }}
   logback.xml: | 
