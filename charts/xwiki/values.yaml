@@ -671,6 +671,7 @@ logback:
 
 # Enable Autoscaling for the xwiki deployment/statefullSet:
 # https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/
+# Autoscaling XWiki is not supported: set a fixed number of nodes with cluster.replicas.
 autoscaling:
   enabled: false
   minReplicas: 1
