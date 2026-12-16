@@ -471,6 +471,16 @@ persistence:
   selector: {}
   dataSource: {}
   customVolume: {}
+  # Only used when cluster.enabled is true: give each XWiki pod its own volume instead of sharing the "xwiki" claim
+  # between all of them. Requires workloadStateful: true, and has no effect with existingClaim or customVolume.
+  # The nodes then no longer share their attachments nor their authentication keys, so also configure:
+  # - a shared attachment store: S3, or a ReadWriteMany volume (extraVolumes, extraVolumeMounts) set as
+  #   store.file.directory in customConfigs (xwiki.properties);
+  # - the same xwiki.authentication.validationKey and xwiki.authentication.encryptionKey on all the nodes, in
+  #   customConfigsSecrets (xwiki.cfg).
+  # Kubernetes refuses this change on an existing StatefulSet: delete it first with --cascade=orphan. The new volumes
+  # start empty, the previous data stays in the "xwiki" claim.
+  perPodVolumes: false
 
 ## Read about PostDistribution budget at https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
 ## Use only on a clustered setup
