@@ -8,6 +8,10 @@ metadata:
   name: {{ $fullName }}
   labels:
     {{- include "xwiki.database.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   type: ClusterIP
   ports:
