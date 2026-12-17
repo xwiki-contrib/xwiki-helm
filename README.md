@@ -18,6 +18,8 @@ commits, named `HELM-NNN: <JIRA issue title>`:
 
 Helm ignores the pre-releases unless asked: use `helm install --devel`, or `--version X.Y.Z-Beta.N`, to test one.
 
+Before upgrading an existing release to 2.0.0 or one of its betas, read [Upgrading to 2.0.0](UPGRADE-2.0.0.md).
+
 ## Resources
 
 * XWiki Installation Guide: https://www.xwiki.org/xwiki/bin/view/Documentation/AdminGuide/Installation
