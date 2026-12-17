@@ -1374,6 +1374,9 @@ Rejects the settings that cannot give a working XWiki: all the messages are show
   "the 64 hexadecimal characters of the hash of the file.") -}}
 {{- end -}}
 {{- end -}}
+{{- with include "xwiki.trustedCertificates.errors" . -}}
+{{- $errors = concat $errors (splitList "\n" .) -}}
+{{- end -}}
 {{- if $errors -}}
 {{- fail (printf "\n%s" (join "\n" $errors)) -}}
 {{- end -}}

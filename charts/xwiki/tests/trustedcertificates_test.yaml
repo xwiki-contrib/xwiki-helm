@@ -1,0 +1,465 @@
+suite: test trusted certificates
+templates:
+  - xwiki.yaml
+  - configmaps.yaml
+  - initialization-configmaps.yaml
+  - initialization-secrets.yaml
+  - secrets.yaml
+  - validate.yaml
+tests:
+  - it: should not build a truststore without sources
+    template: xwiki.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")]
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: trusted-certificates
+            emptyDir: {}
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: trusted-certificates
+            mountPath: /trusted-certificates
+            readOnly: true
+  - it: should not change the Java options without sources
+    template: initialization-secrets.yaml
+    asserts:
+      - notMatchRegex:
+          path: stringData["entrypoint"]
+          pattern: trustStore
+  - it: should build the truststore from the authorities of Java and the sources in the mode append
+    template: xwiki.yaml
+    set: &sources
+      trustedCertificates:
+        sources:
+          - configMap: company-ca
+            key: ca.crt
+          - secret: partner-truststore
+            key: truststore.p12
+            passwordKey: password
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: -importkeystore -noprompt -srckeystore "\$CACERTS"
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: >-
+            add_source 'trustedCertificates\.sources\[0\] \(ConfigMap company-ca, key ca\.crt\)'
+            '/trusted-certificate-sources/0/certificates' ''
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: >-
+            add_source 'trustedCertificates\.sources\[1\] \(Secret partner-truststore, key truststore\.p12,
+            passwordKey password\)' '/trusted-certificate-sources/1/certificates'
+            '/trusted-certificate-sources/1/password'
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: mv "\$STORE" /trusted-certificates/truststore\.p12\s+#.*\s+chmod 0444 /trusted-certificates/
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].volumeMounts
+          value:
+            - name: trusted-certificates
+              mountPath: /trusted-certificates
+            - name: trusted-certificates-0
+              mountPath: /trusted-certificate-sources/0
+              readOnly: true
+            - name: trusted-certificates-1
+              mountPath: /trusted-certificate-sources/1
+              readOnly: true
+  - it: should give the password of a keystore to keytool in a file, never in the pod specification
+    template: xwiki.yaml
+    set: *sources
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].env
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: -list -rfc -keystore "\$2" -storepass:file "\$3"
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: trusted-certificates-1
+            secret:
+              secretName: partner-truststore
+              optional: true
+              items:
+                - key: truststore.p12
+                  path: certificates
+                - key: password
+                  path: password
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: trusted-certificates-0
+            configMap:
+              name: company-ca
+              optional: true
+              items:
+                - key: ca.crt
+                  path: certificates
+  - it: should import each certificate of a PEM file
+    template: xwiki.yaml
+    set: *sources
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: /\^-----BEGIN CERTIFICATE-----/ \{ if \(!keystore \|\| trusted\) \{ n\+\+; file = dir "/" n "\.pem"
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: while \[ "\$i" -le "\$count" \]; do
+  - it: should mount only the truststore in the XWiki container
+    template: xwiki.yaml
+    set: *sources
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: trusted-certificates
+            mountPath: /trusted-certificates
+            readOnly: true
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].volumeMounts[*].name
+          pattern: trusted-certificates-
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: trusted-certificates
+            emptyDir: {}
+  - it: should only trust the sources in the mode replace
+    template: xwiki.yaml
+    set:
+      trustedCertificates:
+        mode: replace
+        sources:
+          - configMap: company-ca
+            key: ca.crt
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: CACERTS
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: mode replace
+  - it: should run the init container as the XWiki container, with a read-only root file system
+    template: xwiki.yaml
+    set:
+      <<: *sources
+      containerSecurityContext:
+        enabled: true
+        readOnlyRootFilesystem: true
+    asserts:
+      - isSubset:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].securityContext
+          content:
+            runAsUser: 100
+            readOnlyRootFilesystem: true
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: -J-XX:-UsePerfData
+  - it: should give the truststore to Java and refuse another one at start
+    template: initialization-secrets.yaml
+    set: *sources
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: >-
+            if \[\[ "\$JAVA_OPTS" == \*-Djavax\.net\.ssl\.trustStore=\* \|\|
+            -n "\$\{properties\[javax\.net\.ssl\.trustStore\]\+set\}" \]\]; then
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: >-
+            export JAVA_OPTS="-Djavax\.net\.ssl\.trustStore=/trusted-certificates/truststore\.p12 \$\{JAVA_OPTS\}"
+  - it: should accept the sources with other Java options of the truststore
+    template: validate.yaml
+    set:
+      <<: *sources
+      javaOpts: ["-Djavax.net.ssl.trustStoreType=PKCS12"]
+      javaOptsSecrets:
+        password: {option: "-Djavax.net.ssl.trustStorePassword=", value: "a"}
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should accept javax.net.ssl.trustStore without sources
+    template: validate.yaml
+    set:
+      javaOpts: ["-Djavax.net.ssl.trustStore=/truststore.p12"]
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should reject the mode replace without sources
+    template: validate.yaml
+    set:
+      trustedCertificates.mode: replace
+    asserts:
+      - failedTemplate:
+          errorPattern: >-
+            trustedCertificates\.mode=replace is not supported without trustedCertificates\.sources:.+ Add the
+            certificates
+  - it: should reject an unknown mode
+    template: validate.yaml
+    set:
+      trustedCertificates.mode: merge
+    asserts:
+      - failedTemplate:
+          errorPattern: trustedCertificates\.mode=merge is not supported:.+ Set trustedCertificates\.mode to append or
+  - it: should reject a source with both a Secret and a ConfigMap
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{secret: a, configMap: b, key: ca.crt}]
+    asserts:
+      - failedTemplate:
+          errorPattern: trustedCertificates\.sources\[0\] is not supported with secret and configMap:.+ Keep only one
+  - it: should reject a source with a Secret and a file
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{secret: a, file: /ca.crt}]
+    asserts:
+      - failedTemplate:
+          errorPattern: trustedCertificates\.sources\[0\] is not supported with secret and file
+  - it: should reject a source with a Secret, a ConfigMap and a file
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{secret: a, configMap: b, file: /ca.crt, key: ca.crt}]
+    asserts:
+      - failedTemplate:
+          errorPattern: trustedCertificates\.sources\[0\] is not supported with secret, configMap and file
+  - it: should reject a source without Secret, ConfigMap nor file
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{key: ca.crt}]
+    asserts:
+      - failedTemplate:
+          errorPattern: trustedCertificates\.sources\[0\] is not supported without secret, configMap or file
+  - it: should reject a source that is not a map
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [company-ca]
+    asserts:
+      - failedTemplate:
+          errorPattern: trustedCertificates\.sources\[0\] is not supported without secret, configMap or file
+  - it: should reject a file with a key
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{file: /ca.crt, key: ca.crt}]
+    asserts:
+      - failedTemplate:
+          errorPattern: trustedCertificates\.sources\[0\] is not supported with both file and key:.+ Remove key
+  - it: should reject a relative file
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{file: secrets/ca.crt}]
+    asserts:
+      - failedTemplate:
+          errorPattern: >-
+            trustedCertificates\.sources\[0\]\.file=secrets/ca\.crt is not supported:.+ Give an absolute path
+  - it: should reject a file with passwordKey without passwordSecret
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{file: /ts.p12, passwordKey: password}]
+    asserts:
+      - failedTemplate:
+          errorPattern: >-
+            trustedCertificates\.sources\[0\] is not supported with file and passwordKey without passwordSecret:.+
+            Set passwordSecret, or give the password in passwordFile
+  - it: should reject passwordFile with passwordKey
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{secret: a, key: ts.p12, passwordKey: password, passwordFile: /password}]
+    asserts:
+      - failedTemplate:
+          errorPattern: trustedCertificates\.sources\[0\] is not supported with both passwordFile and passwordKey
+  - it: should reject passwordFile with passwordSecret
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{secret: a, key: ts.p12, passwordSecret: s, passwordFile: /password}]
+    asserts:
+      - failedTemplate:
+          errorPattern: trustedCertificates\.sources\[0\] is not supported with both passwordFile and passwordSecret
+  - it: should reject a relative passwordFile
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{file: /ts.p12, passwordFile: password}]
+    asserts:
+      - failedTemplate:
+          errorPattern: trustedCertificates\.sources\[0\]\.passwordFile=password is not supported
+  - it: should reject passwordSecret without passwordKey
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{secret: a, key: ts.p12, passwordSecret: s}]
+    asserts:
+      - failedTemplate:
+          errorPattern: >-
+            trustedCertificates\.sources\[0\] is not supported with passwordSecret without passwordKey:.+ Set
+            passwordKey
+  - it: should accept the sources and passwords from Secrets, ConfigMaps and files
+    template: validate.yaml
+    set: &allSources
+      extraVolumes: [{name: secrets, emptyDir: {medium: Memory}}]
+      extraVolumeMounts: [{name: secrets, mountPath: /secrets, readOnly: true}]
+      trustedCertificates:
+        sources:
+          - {configMap: company-ca, key: ca.crt}
+          - {secret: store, key: ts.p12, passwordKey: password}
+          - {secret: store, key: ts.p12, passwordSecret: store-password, passwordKey: password}
+          - {configMap: store, key: ts.jks, passwordSecret: store-password, passwordKey: password}
+          - {configMap: store, key: ts.p12, passwordFile: /secrets/password}
+          - {file: /secrets/ca.pem}
+          - {file: /secrets/ts.p12, passwordFile: /secrets/password}
+          - {file: /secrets/ts.p12, passwordSecret: store-password, passwordKey: password}
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should read a password from another Secret, mounted only in the init container
+    template: xwiki.yaml
+    set: *allSources
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: trusted-certificates-2
+            secret:
+              secretName: store
+              optional: true
+              items:
+                - key: ts.p12
+                  path: certificates
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: trusted-certificates-2-password
+            secret:
+              secretName: store-password
+              optional: true
+              items:
+                - key: password
+                  path: password
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].volumeMounts
+          content:
+            name: trusted-certificates-2-password
+            mountPath: /trusted-certificate-passwords/2
+            readOnly: true
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: >-
+            add_source 'trustedCertificates\.sources\[2\] \(Secret store, key ts\.p12, passwordSecret store-password,
+            passwordKey password\)' '/trusted-certificate-sources/2/certificates'
+            '/trusted-certificate-passwords/2/password'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].volumeMounts[*].name
+          pattern: trusted-certificates-
+  - it: should read a keystore of a ConfigMap with its password from a Secret
+    template: xwiki.yaml
+    set: *allSources
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: trusted-certificates-3
+            configMap:
+              name: store
+              optional: true
+              items:
+                - key: ts.jks
+                  path: certificates
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: >-
+            add_source 'trustedCertificates\.sources\[3\] \(ConfigMap store, key ts\.jks, passwordSecret
+            store-password, passwordKey password\)' '/trusted-certificate-sources/3/certificates'
+            '/trusted-certificate-passwords/3/password'
+  - it: should read the files of the sources and of the passwords where they are mounted
+    template: xwiki.yaml
+    set: *allSources
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: >-
+            add_source 'trustedCertificates\.sources\[4\] \(ConfigMap store, key ts\.p12, passwordFile
+            /secrets/password\)' '/trusted-certificate-sources/4/certificates' '/secrets/password'
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: add_source 'trustedCertificates\.sources\[5\] \(file /secrets/ca\.pem\)' '/secrets/ca\.pem' ''
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: >-
+            add_source 'trustedCertificates\.sources\[6\] \(file /secrets/ts\.p12, passwordFile /secrets/password\)'
+            '/secrets/ts\.p12' '/secrets/password'
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].args[0]
+          pattern: >-
+            add_source 'trustedCertificates\.sources\[7\] \(file /secrets/ts\.p12, passwordSecret store-password,
+            passwordKey password\)' '/secrets/ts\.p12' '/trusted-certificate-passwords/7/password'
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: trusted-certificates-5
+          any: true
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].volumeMounts
+          content:
+            name: secrets
+            mountPath: /secrets
+            readOnly: true
+  - it: should not mount extraVolumeMounts in the init container without files
+    template: xwiki.yaml
+    set:
+      <<: *sources
+      extraVolumes: [{name: other, emptyDir: {}}]
+      extraVolumeMounts: [{name: other, mountPath: /other}]
+    asserts:
+      - notContains:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-trusted-certificates")].volumeMounts
+          content:
+            name: other
+            mountPath: /other
+  - it: should build the truststore after extraInitContainers, which can write the files of the sources
+    template: xwiki.yaml
+    set:
+      <<: *sources
+      extraInitContainers:
+        fetch-certificates: {enabled: true, image: busybox, script: "true"}
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[1].name
+          value: fetch-certificates
+      - equal:
+          path: spec.template.spec.initContainers[2].name
+          value: xwiki-trusted-certificates
+  - it: should reject a source without key
+    template: validate.yaml
+    set:
+      trustedCertificates.sources: [{configMap: company-ca}]
+    asserts:
+      - failedTemplate:
+          errorPattern: trustedCertificates\.sources\[0\] is not supported without key
+  - it: should reject javax.net.ssl.trustStore in javaOpts
+    template: validate.yaml
+    set:
+      <<: *sources
+      javaOpts: ["-Xmx1g", "-Djavax.net.ssl.trustStore=/truststore.p12"]
+    asserts:
+      - failedTemplate:
+          errorPattern: >-
+            javax\.net\.ssl\.trustStore in javaOpts is not supported with trustedCertificates\.sources:.+ Remove
+            javax\.net\.ssl\.trustStore
+  - it: should reject javax.net.ssl.trustStore in javaOptsSecrets
+    template: validate.yaml
+    set:
+      <<: *sources
+      javaOptsSecrets:
+        store: {option: "-Djavax.net.ssl.trustStore=", secret: {name: s, key: k}}
+    asserts:
+      - failedTemplate:
+          errorPattern: javax\.net\.ssl\.trustStore in javaOptsSecrets\.store is not supported with trustedCertificates
+  - it: should reject javax.net.ssl.trustStore in properties
+    template: validate.yaml
+    set:
+      <<: *sources
+      properties:
+        javax.net.ssl.trustStore: /truststore.p12
+    asserts:
+      - failedTemplate:
+          errorPattern: javax\.net\.ssl\.trustStore in properties is not supported with trustedCertificates

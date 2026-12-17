@@ -115,6 +115,54 @@ javaOptsSecrets:
   #     # -- Key inside the Kubernetes secret that contains the superadmin password
   #     key: "keyinsecret"
 
+# Certificate authorities trusted by XWiki for its HTTPS connections, e.g. to an LDAP or OpenID Connect server or an
+# extension repository whose certificate comes from an internal authority. With sources, the init container
+# xwiki-trusted-certificates builds a Java truststore from them, and XWiki uses it through javax.net.ssl.trustStore,
+# which can then not be set in javaOpts, javaOptsSecrets, properties or propertiesSecret.
+# The truststore is built when the pod starts: restart the pods after a change of the certificates.
+# Not covered: the client certificates (mutual TLS) presented by XWiki.
+trustedCertificates:
+  # append: trust the certificates of sources in addition to the authorities provided by Java.
+  # replace: only trust the certificates of sources. Then:
+  #  * the public servers, such as the extension repositories of xwiki.org, are not reachable anymore, unless their
+  #    authority is in sources;
+  #  * it is not a firewall: it doesn't block the HTTP connections, nor an extension that uses its own truststore. Use
+  #    a NetworkPolicy to block the network access.
+  mode: append
+  # Each source holds either one or several PEM certificates, or a PKCS12 or JKS keystore whose trusted certificates
+  # are used, and comes from one of:
+  #  * secret or configMap, with key: an entry of an existing Secret or ConfigMap, in the namespace of XWiki. It can be
+  #    filled by another secrets solution, e.g. External Secrets or the OpenBao/Vault Secrets Operator.
+  #  * file: the absolute path of a file mounted by you, e.g. from extraVolumes and extraVolumeMounts (Secrets Store
+  #    CSI driver...) or written by an agent injector or by an init container of extraInitContainers.
+  # A keystore needs its password, from one of:
+  #  * passwordKey: an entry of the Secret or ConfigMap of the source (secret or configMap only);
+  #  * passwordKey and passwordSecret: an entry of another Secret (any source);
+  #  * passwordFile: the absolute path of a file mounted by you (any source).
+  # keytool reads the first line of the password, with or without a line break at its end. The sources and their
+  # passwords from Secrets and ConfigMaps are only mounted in the init container, never in XWiki. The files are read by
+  # the init container, which also mounts extraVolumeMounts when a source uses a file. extraVolumeMounts are also
+  # mounted in XWiki, which can then read those files.
+  # A source or a password that is missing or can't be read stops the start, with a message in the log of the init
+  # container. The init container runs after extraInitContainers.
+  # With the OpenBao/Vault agent injector (annotations vault.hashicorp.com/..., set in podAnnotations), its init
+  # container must run first: agent-init-first: "true" (it runs last by default). Pre-populating, the default, mounts
+  # its secrets volume (/vault/secrets by default) in all the init containers of the pod; agent-pre-populate-only:
+  # "true" avoids a sidecar. agent-inject-containers only limits the containers, so that XWiki doesn't see the secrets.
+  # For a binary keystore, store it in base64 and decode it in its template (agent-inject-template-<name>).
+  sources: []
+  #  # One or several PEM certificates
+  #  - configMap: company-ca
+  #    key: ca.crt
+  #  # PKCS12 or JKS keystore and its password, in the same Secret or in another one (passwordSecret)
+  #  - secret: partner-truststore
+  #    key: truststore.p12
+  #    passwordKey: password
+  #    passwordSecret: partner-password
+  #  # Files mounted in the pod
+  #  - file: /vault/secrets/truststore.p12
+  #    passwordFile: /vault/secrets/password
+
 extraEnvVars: []
 #  - name: FOO
 #    value: "bar"

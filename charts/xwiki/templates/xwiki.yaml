@@ -49,6 +49,10 @@ spec:
         {{- if .Values.opentelemetry.javaagent.enabled }}
         {{- include "xwiki.opentelemetry.initContainer" . | nindent 8 }}
         {{- end }}
+        {{- /* After extraInitContainers, which can write the files of trustedCertificates.sources */}}
+        {{- with include "xwiki.trustedCertificates.initContainer" . | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
       {{- with include "xwiki.initContainers" . | trim }}
         {{- . | nindent 8 }}
       {{- end }}
@@ -159,6 +163,9 @@ spec:
               mountPath: /opentelemetry
               readOnly: true
             {{- end }}
+            {{- with include "xwiki.trustedCertificates.volumeMounts" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- if .Values.containerSecurityContext.readOnlyRootFilesystem }}
             {{- if eq .Values.initContainers.supportReadonly.as "jetty" }}
             - name: jetty-logs
@@ -231,6 +238,9 @@ spec:
           emptyDir:
             sizeLimit: 1Mi
             medium: Memory
+        {{- with include "xwiki.trustedCertificates.volumes" . | trim }}
+        {{- . | nindent 8 }}
+        {{- end }}
         {{- if .Values.initContainers.supportReadonly.enabled }}
         - name: changeable-configs
           emptyDir: {}
