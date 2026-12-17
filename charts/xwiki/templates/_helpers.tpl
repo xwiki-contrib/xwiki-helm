@@ -768,16 +768,20 @@ trap 'echo "Finished init container: {{ . }}"' EXIT
 Security context of the init containers that run the XWiki image and only write
 to emptyDir volumes consumed by the main container (xwiki-secrets,
 xwiki-changeable-configs). They must run as the same user as the main container,
-otherwise the files they produce may not be readable/executable by it, so its
-security context is used when defined. Falls back to the volumePermissions one.
+since only the owner and the group of the files they produce can read them, so
+its security context is used when defined. Otherwise, they run as the user of
+the XWiki image, or the one of the pod security context, with the rest of the
+volumePermissions security context.
 */}}
 {{- define "xwiki.initContainer.securityContext" -}}
 {{- if .Values.containerSecurityContext.enabled -}}
 {{- omit .Values.containerSecurityContext "enabled" | toYaml -}}
 {{- else if .Values.volumePermissions.containerSecurityContext.enabled -}}
-{{- /* Those containers never change file ownership, so the capabilities needed
-       by the xwiki-data-permissions container are not granted to them. */ -}}
-{{- $fallback := omit .Values.volumePermissions.containerSecurityContext "enabled" "capabilities" -}}
+{{- /* Those containers never change file ownership, so neither the root user nor
+       the capabilities needed by the xwiki-data-permissions container are given
+       to them. */ -}}
+{{- $fallback := omit .Values.volumePermissions.containerSecurityContext
+      "enabled" "capabilities" "runAsUser" "runAsGroup" -}}
 {{- toYaml (merge $fallback (dict "capabilities" (dict "drop" (list "ALL")))) -}}
 {{- end -}}
 {{- end -}}

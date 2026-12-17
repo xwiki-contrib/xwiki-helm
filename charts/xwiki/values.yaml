@@ -133,6 +133,8 @@ extraVolumeMounts: []
 # Enable to choose witch kind of workload will be used: (true) StatefulSet or (false) for Deployment
 workloadStateful: true
 
+# Security context of the XWiki pod. An image that runs as a non-root user needs it enabled when the XWiki volume
+# belongs to root, so that the user can write in it (fsGroup).
 securityContext:
   enabled: false
   fsGroup: 101
@@ -154,6 +156,10 @@ volumePermissions:
   # 'chown' on the data volume, so it needs to run as root and to keep the
   # CHOWN capability (DAC_OVERRIDE is needed to traverse directories that are
   # not world readable).
+  # When containerSecurityContext is disabled, the xwiki-secrets and
+  # xwiki-changeable-configs init containers use it too, but without its user and
+  # group and with all the capabilities dropped: they run as the user of the XWiki
+  # image, or the one of securityContext.
   containerSecurityContext:
     enabled: true
     runAsUser: 0

@@ -391,6 +391,64 @@ tests:
       - notExists:
           path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext
         template: xwiki.yaml
+  - it: should run the secrets init container as the user of the image by default
+    template: xwiki.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            privileged: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+  - it: should run the changeable configs init container as the user of the image by default
+    template: xwiki.yaml
+    set:
+      initContainers.supportReadonly.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-changeable-configs")].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            privileged: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+  - it: should run the secrets and changeable configs init containers with the container security context
+    template: xwiki.yaml
+    set:
+      containerSecurityContext.enabled: true
+      initContainers.supportReadonly.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].securityContext.runAsUser
+          value: 100
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-changeable-configs")].securityContext.runAsUser
+          value: 100
+  - it: should run only the volume permissions init container as root
+    template: xwiki.yaml
+    set:
+      volumePermissions.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext.runAsUser
+          value: 0
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext.capabilities
+          value:
+            drop:
+              - ALL
+            add:
+              - CHOWN
+              - DAC_OVERRIDE
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].securityContext.runAsUser
   - it: should use the container security context for the extra init containers, not the one of the pod
     template: xwiki.yaml
     set:
