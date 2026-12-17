@@ -54,16 +54,29 @@ spec:
           command: ['/bin/sh', '-ec']
           args:
             - |
+              if ! command -v unzip > /dev/null; then
+                echo "The image has no unzip command, set solr.loadCores.image or solr.loadCores.command/args"
+                exit 1
+              fi
+              # Check the listing of a jar for a file: the exit code of "unzip -l JAR FILE" when the file is missing
+              # depends on the implementation of unzip (the BusyBox one of Alpine images returns 0)
+              contains() {
+                unzip -l "$1" | grep -qF "$2"
+              }
               # XWiki bundles the cores used by the embedded Solr in one of its Solr jars (which one depends on the version)
               MINIMAL_CORE="xwiki-platform-search-solr-server-core-minimal.zip"
-              for jar in {{ include "xwiki.asPath" . }}/webapps/*/WEB-INF/lib/xwiki-platform-search-solr-*.jar; do
-                if unzip -l "$jar" "$MINIMAL_CORE" > /dev/null 2>&1; then
-                  CORES_JAR="$jar"
-                  break
-                fi
+              # The web application is in Tomcat or in Jetty depending on the image, as in the start script of XWiki
+              WEBAPPS="/usr/local/tomcat/webapps /var/lib/jetty/webapps"
+              for webapps in $WEBAPPS; do
+                for jar in "$webapps"/*/WEB-INF/lib/xwiki-platform-search-solr-*.jar; do
+                  if [ -f "$jar" ] && contains "$jar" "$MINIMAL_CORE"; then
+                    CORES_JAR="$jar"
+                    break 2
+                  fi
+                done
               done
               if [ -z "$CORES_JAR" ]; then
-                echo "Failed to find the Solr cores in the XWiki image"
+                echo "Failed to find the Solr cores in the XWiki image (in $WEBAPPS)"
                 exit 1
               fi
               VERSION=$(unzip -p "$CORES_JAR" META-INF/MANIFEST.MF | sed -n 's/^Implementation-Version: *//p' | tr -d '\r')
@@ -74,7 +87,7 @@ spec:
               umask 002
               # The search core was renamed in XWiki 16.2.0
               SEARCH_CORE="xwiki-platform-search-solr-server-core-search.zip"
-              if unzip -l "$CORES_JAR" "$SEARCH_CORE" > /dev/null 2>&1; then
+              if contains "$CORES_JAR" "$SEARCH_CORE"; then
                 # Since then, XWiki also expects the cores (search one included) to be suffixed with the major version of Solr 9+
                 if [ "${SOLR_MAJOR_VERSION:-8}" -ge 9 ]; then
                   SEARCH_CORE_NAME="xwiki_search_$SOLR_MAJOR_VERSION"
@@ -85,17 +98,42 @@ spec:
               fi
               unzip -qqo "$CORES_JAR" "$SEARCH_CORE" "$MINIMAL_CORE" -d .
 
-              unzip -qqo "./$SEARCH_CORE" -d "./cores/${SEARCH_CORE_NAME:-xwiki}"
+              # Write the files of a core only when it is new or when the version of XWiki changes, and never the schema
+              # of an existing minimal core: XWiki adds its own fields to it when it starts, and the running XWiki
+              # instances would lose them. XWiki updates this schema itself, as it does with the embedded Solr.
+              install_core() {
+                if [ -n "$VERSION" ] && [ "$(cat "./cores/$2/.xwiki-version" 2>/dev/null)" = "$VERSION" ]; then
+                  echo "Keeping the core $2, installed from the same version"
+                  return
+                fi
+                echo "Installing the core $2"
+                # The jars of a core are versioned (the Solr plugin of XWiki in the search core)
+                rm -rf "./cores/$2/lib"
+                if [ "$1" = "$MINIMAL_CORE" ] && ls "./cores/$2/conf/managed-schema"* > /dev/null 2>&1; then
+                  unzip -qqo "./$1" -x "conf/managed-schema*" -d "./cores/$2"
+                else
+                  unzip -qqo "./$1" -d "./cores/$2"
+                fi
+                echo "$VERSION" > "./cores/$2/.xwiki-version"
+              }
+              install_core "$SEARCH_CORE" "${SEARCH_CORE_NAME:-xwiki}"
               for core in events extension_index ratings; do
-                unzip -qqo "./$MINIMAL_CORE" -d "./cores/xwiki_${core}${SUFFIX}"
+                install_core "$MINIMAL_CORE" "xwiki_${core}${SUFFIX}"
               done
               find ./cores -user "$(id -u)" -exec chmod g+rwX {} +
+              rm -f "./$SEARCH_CORE" "./$MINIMAL_CORE"
           {{- end }}
           volumeMounts:
+            # Temporary files go to a volume, so that the root file system of the image can be read-only
+            - name: xwiki-solr-tmp
+              mountPath: /tmp
             - name: xwiki-solr-data
               mountPath: /tmp/cores
               subPath: data
           securityContext:
+            {{- if .Values.solr.containerSecurityContext.enabled }}
+            {{- omit .Values.solr.containerSecurityContext "enabled" "runAsUser" "runAsGroup" | toYaml | nindent 12 }}
+            {{- end }}
             runAsGroup: {{ .Values.solr.securityContext.fsGroup }}
             runAsUser: {{ .Values.solr.securityContext.fsGroup }}
       {{- end }}

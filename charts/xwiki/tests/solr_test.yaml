@@ -153,6 +153,99 @@ tests:
           path: spec.template.spec.initContainers[0].args
           value: ["--solr-version", "9"]
         template: solr-statefulset.yaml
+  - it: should look for the cores in Tomcat and in Jetty without relying on the exit code of unzip
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: WEBAPPS="/usr/local/tomcat/webapps /var/lib/jetty/webapps"
+      # The BusyBox unzip of Alpine images returns 0 for "unzip -l JAR FILE" even when FILE is missing
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: unzip -l "\$1" \| grep -qF "\$2"
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: unzip -l "\$[A-Z_]+" "\$[A-Z_]+"
+  - it: should write the files of an installed core only when the version of XWiki changes
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+    asserts:
+      # A restart of Solr alone must not remove the fields that the running XWiki instances added to the schema
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: \[ "\$\(cat "\./cores/\$2/\.xwiki-version" 2>/dev/null\)" = "\$VERSION" \]
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: echo "\$VERSION" > "\./cores/\$2/\.xwiki-version"
+  - it: should keep the schema of the existing cores that XWiki extends when it starts
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: if \[ "\$1" = "\$MINIMAL_CORE" \] && ls "\./cores/\$2/conf/managed-schema"\*
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: unzip -qqo "\./\$1" -x "conf/managed-schema\*" -d "\./cores/\$2"
+  - it: should look for the cores in the same folders whatever the server of the read-only support
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      initContainers.supportReadonly.as: jetty
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: WEBAPPS="/usr/local/tomcat/webapps /var/lib/jetty/webapps"
+  - it: should load the cores without writing in the root file system of the image
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          value:
+            - name: xwiki-solr-tmp
+              mountPath: /tmp
+            - name: xwiki-solr-data
+              mountPath: /tmp/cores
+              subPath: data
+  - it: should load the cores with the container security context of Solr and the group of the volume
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.securityContext.fsGroup: 2000
+      solr.containerSecurityContext.readOnlyRootFilesystem: true
+      solr.containerSecurityContext.runAsUser: 8983
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+            runAsGroup: 2000
+            runAsUser: 2000
+  - it: should load the cores with the group of the volume when the container security context of Solr is disabled
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.containerSecurityContext.enabled: false
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext
+          value:
+            runAsGroup: 1001
+            runAsUser: 1001
   - it: should not load the cores when disabled
     set:
       solr.enabled: true

@@ -410,8 +410,9 @@ solr:
     registry: ""
     repository: solr
     # With Solr 9+ use the full image: the "slim" one does not contain the "analysis-extras" module needed by XWiki
-    # (automatically enabled through SOLR_MODULES). Solr 10+ (supported since XWiki 18.5.0) is started in user managed mode.
-    tag: 9.4.1
+    # (automatically enabled through SOLR_MODULES). Solr 10+ (supported since XWiki 18.10.0) is started
+    # in user managed mode. XWiki 16.2.0 to 18.9 needs at least Solr 9.4, and XWiki 18.10.0+ at least Solr 9.11.
+    tag: 9.11.0
     digest: ""
     pullPolicy: IfNotPresent
   # Major version of Solr (it impacts the name of the cores and how Solr is started), found in image.tag by default
@@ -427,7 +428,9 @@ solr:
     #       key: password
   resources: {}
   # Init container installing the Solr cores. By default it runs in the XWiki image and installs the cores bundled
-  # with the version of XWiki in use.
+  # with the version of XWiki in use, found in the web application of Tomcat (/usr/local/tomcat/webapps) or of Jetty
+  # (/var/lib/jetty/webapps) with the unzip command of the image. The files of an installed core are written again
+  # only when the version of XWiki changes, except the schemas that XWiki extends when it starts, which are kept.
   loadCores:
     enabled: true
     # Image in which the cores are loaded, the XWiki image (see "image") when no repository is set
@@ -443,6 +446,7 @@ solr:
     # solr.extraEnvVars and SOLR_MAJOR_VERSION.
     command: []
     args: []
+  # Also applied to the load-cores init container, except runAsUser and runAsGroup (see securityContext)
   containerSecurityContext:
     enabled: true
     allowPrivilegeEscalation: false
