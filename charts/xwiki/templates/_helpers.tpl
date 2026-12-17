@@ -373,6 +373,34 @@ true
 {{- end -}}
 
 {{/*
+Names of the environment variables of the init container xwiki-secrets, and of the files where it writes their values:
+one per entry of javaOptsSecrets and customConfigsSecrets, separated by spaces
+*/}}
+{{- define "xwiki.secretEntries.names" -}}
+{{- $names := list -}}
+{{- range $key, $_ := .Values.javaOptsSecrets -}}
+{{- $names = append $names (regexReplaceAll "\\W+" $key "_" | upper) -}}
+{{- end -}}
+{{- range $_, $values := .Values.customConfigsSecrets -}}
+{{- range $key, $_ := $values -}}
+{{- $names = append $names (regexReplaceAll "\\W+" $key "_" | upper) -}}
+{{- end -}}
+{{- end -}}
+{{- $names | uniq | join " " -}}
+{{- end -}}
+
+{{/*
+A value as one word of a shell script, between single quotes. Null gives an empty word.
+*/}}
+{{- define "xwiki.shellQuote" -}}
+{{- $value := "" -}}
+{{- if not (kindIs "invalid" .) -}}
+{{- $value = toString . -}}
+{{- end -}}
+{{- printf "'%s'" (replace "'" "'\\''" $value) -}}
+{{- end -}}
+
+{{/*
 Port of the external database. Empty when it's not set or when the database is deployed by the chart.
 */}}
 {{- define "xwiki.externalDB.port" -}}
@@ -766,17 +794,18 @@ Init Containers for secrets
   args:
     - |
         {{ include "xwiki.initContainer.execLog" "xwiki-secrets" | nindent 8 }}
+        # The files written by a previous run of this container are read-only
+        rm -rf /entrypoint/start.sh /entrypoint/values
         cp /secrets/entrypoint /entrypoint/start.sh
         chmod 0550 /entrypoint/start.sh
-      {{- range $key, $value := .Values.javaOptsSecrets }}
-      {{- $keySanitised := regexReplaceAll "\\W+" $key "_" }}
-        sed --in-place "s/{{ $keySanitised | upper }}/${ {{- $keySanitised | upper -}} }/g" /entrypoint/start.sh
-      {{- end }}
-      {{- range $_, $values := .Values.customConfigsSecrets }}
-      {{- range $key, $_ := $values }}
-      {{- $keySanitised := regexReplaceAll "\\W+" $key "_" }}
-        sed --in-place "s/{{ $keySanitised | upper }}/${ {{- $keySanitised | upper -}} }/g" /entrypoint/start.sh
-      {{- end }}
+      {{- with include "xwiki.secretEntries.names" . }}
+        # Write the value of each entry of javaOptsSecrets and customConfigsSecrets unchanged in its own file, read by
+        # start.sh. printf is built in the shell: the values are never in the arguments of a process.
+        mkdir /entrypoint/values
+        {{- range splitList " " . }}
+        printf '%s' "${{ . }}" > /entrypoint/values/{{ . }}
+        {{- end }}
+        chmod 0440 /entrypoint/values/*
       {{- end }}
   {{- with (include "xwiki.initContainer.securityContext" .) }}
   securityContext:

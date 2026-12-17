@@ -100,6 +100,9 @@ javaOpts: []
 # Secrets for any given Java option
 javaOptsSecrets:
   # The option will be included in the environment variable JAVA_OPTS and is mandatory.
+  # The value is added unchanged after the option, without its trailing line breaks, and must be on one line. With
+  # characters other than letters, digits and _ . , / : = @ % + -, the option is quoted for catalina.sh, which
+  # evaluates JAVA_OPTS: such values need an image with Tomcat.
   # The following example will create and include -Djavax.net.ssl.trustStorePassword=${TRUSTSTOREPASSWORD} in the JAVA_OPTS environment variable
   # trustStorePassword:
   #   option: "-Djavax.net.ssl.trustStorePassword="
@@ -654,6 +657,8 @@ customConfigs:
   # Properties key that exists, replace in line is done with value here defined.
   # If key don't exists, this key and value will be appended in that specific file.
   # This files are list of key: value that are translated as key=value in that file.
+  # The value is written unchanged, whatever its characters, so the syntax of the file applies: in xwiki.cfg and
+  # xwiki.properties, a backslash starts an escape sequence (write \\ for one backslash).
   # xwiki.cfg:
     #
   # xwiki.properties:
@@ -663,6 +668,9 @@ customConfigs:
 customConfigsSecrets:
   # Properties key that exists, replace in line is done with value here defined.
   # If key don't exists, this key and value will be appended in that specific file.
+  # The value is written unchanged, like in customConfigs, without its trailing line breaks. A value on several lines
+  # is not supported: XWiki doesn't start, and its log says which entry it is. Entries whose names differ only by
+  # their non-alphanumeric characters (e.g. a.b and a_b) or their case share the same value.
   # The following example will set xwiki.superadminpassword in the file xwiki.cfg
   # xwiki.cfg:
   #   xwiki.superadminpassword:

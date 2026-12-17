@@ -713,6 +713,34 @@ tests:
       - equal:
           path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].securityContext.runAsUser
           value: 0
+  - it: should write the values of javaOptsSecrets and customConfigsSecrets to files without sed
+    template: xwiki.yaml
+    set:
+      javaOptsSecrets:
+        trust: {option: "-Dtrust=", value: "a"}
+      customConfigsSecrets:
+        xwiki.properties:
+          solr.remote.baseURL: {value: "http://solr:8983/solr/"}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].args[0]
+          pattern: >-
+            rm -rf /entrypoint/start\.sh /entrypoint/values\s+cp /secrets/entrypoint /entrypoint/start\.sh
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].args[0]
+          pattern: printf '%s' "\$SOLR_REMOTE_BASEURL" > /entrypoint/values/SOLR_REMOTE_BASEURL
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].args[0]
+          pattern: printf '%s' "\$TRUST" > /entrypoint/values/TRUST
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].args[0]
+          pattern: sed
+  - it: should not write secret values without javaOptsSecrets and customConfigsSecrets
+    template: xwiki.yaml
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].args[0]
+          pattern: /entrypoint/values/
   - it: should name the claim of a Deployment after the release
     release:
       name: release
