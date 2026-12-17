@@ -115,3 +115,37 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: initContainers\.solr\.enabled=true is not supported .+ Set solr\.remote\.baseURL
+  - it: should accept the wait for an external database of a known type with an image
+    set:
+      externalDB.host: db
+      externalDB.type: postgresql
+      initContainers.database.enabled: true
+      initContainers.database.image: postgres:17
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should accept the wait for an external database with a command and an image
+    set:
+      externalDB.host: db
+      initContainers.database.enabled: true
+      initContainers.database.command: nc -z "$DB_HOST" 1521
+      initContainers.database.image: busybox
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should reject the wait for an external database without its type or a command
+    set:
+      externalDB.host: db
+      initContainers.database.enabled: true
+      initContainers.database.image: busybox
+    asserts:
+      - failedTemplate:
+          errorPattern: initContainers\.database\.enabled=true is not supported without a command.+set externalDB\.type
+  - it: should reject the wait for an external database without an image
+    set:
+      externalDB.host: db
+      externalDB.type: mysql
+      initContainers.database.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: initContainers\.database\.enabled=true is not supported without an image.+database\.image

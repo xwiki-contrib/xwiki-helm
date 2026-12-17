@@ -692,15 +692,27 @@ propertiesSecret:
 
 # Init containers for the xwiki deployment/statefullSet
 initContainers:
+  # Wait for the database before starting XWiki: when XWiki starts first on a new installation, it answers with an
+  # error until its container is restarted.
   database:
-    enabled: false
-    retries: 30
-    retryInterval: 1
+    # When unset (null), it is enabled only for the database deployed by the chart (mysql, mariadb or postgresql). Set
+    # it to true to also wait for an external database, which needs externalDB.type or command, and image. Set it to
+    # false to never wait.
+    enabled: null
+    # Number of attempts and, in seconds, the pause between two of them and the maximum duration of each one. By default
+    # XWiki waits 10 minutes, long enough for a new Kubernetes node to download the image of the database. After the
+    # last attempt, Kubernetes restarts the init container: XWiki never starts before the database.
+    retries: 120
+    retryInterval: 5
     timeout: 5
-    # Custom command to be executed in the init container
+    # Shell command that succeeds once the database is ready. By default, the client of the database (mariadb, mysql or
+    # psql) logs in with the user and the password of XWiki and runs "SELECT 1" in its database, so a wrong password
+    # keeps XWiki waiting, with the error in the log of the init container. The environment variables DB_HOST, DB_PORT
+    # (external database with a port), DB_USER, DB_PASSWORD and DB_DATABASE are available.
     # command: ''
-    # To set when using externalDB
-    # image: "mysql:latest"
+    # Image of the init container, with the client of the database. The image of the database deployed by the chart by
+    # default, required with an external database (e.g. "postgres:17").
+    # image: ""
     containerSecurityContext:
       enabled: false
       runAsUser: 0

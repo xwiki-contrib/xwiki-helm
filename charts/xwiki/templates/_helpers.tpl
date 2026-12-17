@@ -536,20 +536,42 @@ Image for the database init container
 {{- end }}
 
 {{/*
-Command for the database init container
+Command for the database init container: it succeeds once XWiki can log in to its database over the network, which the
+official images only allow after running their initialization scripts. Empty when the type of the database is unknown.
 */}}
 {{- define "xwiki.initContainer.database.command" -}}
   {{- $port := include "xwiki.externalDB.port" . }}
   {{- $type := include "xwiki.database.type" . | default .Values.externalDB.type }}
   {{- if .Values.initContainers.database.command }}
 {{ .Values.initContainers.database.command }}
-  {{- else if eq $type "mariadb" }}
-mariadb-admin ping -h $DB_HOST{{ if $port }} -P $DB_PORT{{ end }} -u $DB_USER -p$DB_PASSWORD
-  {{- else if eq $type "mysql" }}
-mysqladmin ping -h $DB_HOST{{ if $port }} -P $DB_PORT{{ end }} -u $DB_USER -p$DB_PASSWORD
+  {{- else if or (eq $type "mariadb") (eq $type "mysql") }}
+MYSQL_PWD="$DB_PASSWORD" {{ $type }} -h "$DB_HOST"
+{{- if $port }} -P "$DB_PORT"{{ end }} -u "$DB_USER" -N -B -e "SELECT 1" "$DB_DATABASE"
   {{- else if eq $type "postgresql" }}
-PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST{{ if $port }} -p $DB_PORT{{ end }} -U $DB_USER -d $DB_DATABASE
+PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST"
+{{- if $port }} -p "$DB_PORT"{{ end }} -U "$DB_USER" -d "$DB_DATABASE" -X -w -t -A -c "SELECT 1"
   {{- end }}
+{{- end }}
+
+{{/*
+Whether an init container waiting for a service is enabled: .enabled when set (true or false), otherwise .default, which
+says whether the chart deploys that service (returns "true" or "")
+*/}}
+{{- define "xwiki.initContainer.isEnabled" -}}
+{{- if or (kindIs "invalid" .enabled) (eq (toString .enabled) "") -}}
+{{- if .default -}}true{{- end -}}
+{{- else if .enabled -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
+Whether an init container waits for the database: initContainers.database.enabled when set, otherwise only for the
+database deployed by the chart (returns "true" or "")
+*/}}
+{{- define "xwiki.initContainer.database.enabled" -}}
+{{- $enabled := .Values.initContainers.database.enabled -}}
+{{- include "xwiki.initContainer.isEnabled" (dict "enabled" $enabled "default" (include "xwiki.database.type" .)) -}}
 {{- end }}
 
 {{/*
@@ -558,11 +580,7 @@ the chart (returns "true" or "")
 */}}
 {{- define "xwiki.initContainer.solr.enabled" -}}
 {{- $enabled := .Values.initContainers.solr.enabled -}}
-{{- if or (kindIs "invalid" $enabled) (eq (toString $enabled) "") -}}
-{{- if .Values.solr.enabled -}}true{{- end -}}
-{{- else if $enabled -}}
-true
-{{- end -}}
+{{- include "xwiki.initContainer.isEnabled" (dict "enabled" $enabled "default" .Values.solr.enabled) -}}
 {{- end }}
 
 {{/*
@@ -890,11 +908,14 @@ Init Containers
   volumeMounts:
     {{- include "xwiki.dataVolumeMounts" . | nindent 4 }}
   {{- end }}
-  {{- if .Values.initContainers.database.enabled }}
+  {{- if include "xwiki.initContainer.database.enabled" . }}
 - name: wait-for-db
   {{- if .Values.initContainers.database.containerSecurityContext.enabled }}
   securityContext:
     {{- omit .Values.initContainers.database.containerSecurityContext "enabled" | toYaml | nindent 4 }}
+  {{- else if .Values.containerSecurityContext.enabled }}
+  securityContext:
+    {{- omit .Values.containerSecurityContext "enabled" | toYaml | nindent 4 }}
   {{- end }}
   resources:
     {{- toYaml .Values.resources | nindent 4 }}
@@ -903,9 +924,9 @@ Init Containers
     - name: CHECK_DB
       value: {{ include "xwiki.initContainer.database.command" . | trim | quote }}
     - name: DB_CHECK_RETRIES
-      value: {{ .Values.initContainers.database.retries | default 30 | quote }}
+      value: {{ .Values.initContainers.database.retries | default 120 | quote }}
     - name: DB_CHECK_INTERVAL
-      value: {{ .Values.initContainers.database.retryInterval | default 1 | quote }}
+      value: {{ .Values.initContainers.database.retryInterval | default 5 | quote }}
     - name: DB_CHECK_TIMEOUT
       value: {{ .Values.initContainers.database.timeout | default 5 | quote }}
   image: {{ include "xwiki.initContainer.database.image" . | trim | quote }}
@@ -915,14 +936,14 @@ Init Containers
   args:
     - |
       echo "Starting init container: wait-for-db"
-      for i in $(seq 1 "${DB_CHECK_RETRIES:-30}"); do
+      for i in $(seq 1 "${DB_CHECK_RETRIES:-120}"); do
         if timeout "${DB_CHECK_TIMEOUT:-5}" sh -c "$CHECK_DB"; then
           echo "Database is ready!"
           echo "Finished init container: wait-for-db"
           exit 0
         fi
         echo "Waiting for database... (attempt $i)"
-        sleep "${DB_CHECK_INTERVAL:-1}"
+        sleep "${DB_CHECK_INTERVAL:-5}"
       done
       echo "Database is not ready!"
       echo "Finished init container: wait-for-db"
@@ -1212,6 +1233,18 @@ Rejects the settings that cannot give a working XWiki: all the messages are show
 {{- if .Values.autoscaling.enabled -}}
 {{- $errors = append $errors (print "autoscaling.enabled=true is not supported: the number of XWiki nodes cannot "
   "follow the load. Set autoscaling.enabled=false, and a fixed number of nodes with cluster.replicas.") -}}
+{{- end -}}
+{{- if include "xwiki.initContainer.database.enabled" . -}}
+{{- if not (include "xwiki.initContainer.database.command" .) -}}
+{{- $errors = append $errors (print "initContainers.database.enabled=true is not supported without a command to check "
+  "the external database: set externalDB.type (mariadb, mysql or postgresql), or initContainers.database.command, or "
+  "leave initContainers.database.enabled unset.") -}}
+{{- end -}}
+{{- if not (include "xwiki.initContainer.database.image" . | trim) -}}
+{{- $errors = append $errors (print "initContainers.database.enabled=true is not supported without an image to check "
+  "the external database: set initContainers.database.image to an image with its client (e.g. postgres:17), or leave "
+  "initContainers.database.enabled unset.") -}}
+{{- end -}}
 {{- end -}}
 {{- if and (include "xwiki.initContainer.solr.enabled" .) (not (include "xwiki.initContainer.solr.baseURL" .)) -}}
 {{- $errors = append $errors (print "initContainers.solr.enabled=true is not supported without the URL of Solr: the "

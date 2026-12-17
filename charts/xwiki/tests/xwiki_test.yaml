@@ -188,7 +188,7 @@ tests:
       initContainers.solr.enabled: true
     asserts:
       - matchSnapshot:
-          path: spec.template.spec.initContainers[1]
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")]
         template: xwiki.yaml
   - it: should wait by default for the Solr deployed by the chart
     set:
@@ -472,7 +472,9 @@ tests:
           path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
           content:
             name: CHECK_DB
-            value: PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_DATABASE
+            value: >-
+              PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_DATABASE"
+              -X -w -t -A -c "SELECT 1"
         template: xwiki.yaml
   - it: should use the externalDB port for mysql
     release:
@@ -497,7 +499,9 @@ tests:
           path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
           content:
             name: CHECK_DB
-            value: mysqladmin ping -h $DB_HOST -P $DB_PORT -u $DB_USER -p$DB_PASSWORD
+            value: >-
+              MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER"
+              -N -B -e "SELECT 1" "$DB_DATABASE"
         template: xwiki.yaml
   - it: should use the externalDB port for mariadb
     release:
@@ -522,7 +526,9 @@ tests:
           path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
           content:
             name: CHECK_DB
-            value: mariadb-admin ping -h $DB_HOST -P $DB_PORT -u $DB_USER -p$DB_PASSWORD
+            value: >-
+              MYSQL_PWD="$DB_PASSWORD" mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER"
+              -N -B -e "SELECT 1" "$DB_DATABASE"
         template: xwiki.yaml
   - it: should read the password of an external database from the Secret of the chart
     release:
@@ -605,8 +611,108 @@ tests:
           path: spec.template.spec.initContainers[1].env
           content:
             name: CHECK_DB
-            value: PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST -U $DB_USER -d $DB_DATABASE
+            value: >-
+              PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" -X -w -t -A -c "SELECT 1"
         template: xwiki.yaml
+  - it: should wait by default for the database deployed by the chart
+    template: xwiki.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].image
+          value: mysql:8.4
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: CHECK_DB
+            value: MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -u "$DB_USER" -N -B -e "SELECT 1" "$DB_DATABASE"
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: DB_CHECK_RETRIES
+            value: "120"
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: DB_CHECK_INTERVAL
+            value: "5"
+  - it: should wait by default for the PostgreSQL deployed by the chart
+    template: xwiki.yaml
+    set:
+      postgresql.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].image
+          value: postgres:17
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: CHECK_DB
+            value: >-
+              PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" -X -w -t -A -c "SELECT 1"
+  - it: should wait by default for the MariaDB deployed by the chart
+    template: xwiki.yaml
+    set:
+      mariadb.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].image
+          value: mariadb:11.4
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: CHECK_DB
+            value: MYSQL_PWD="$DB_PASSWORD" mariadb -h "$DB_HOST" -u "$DB_USER" -N -B -e "SELECT 1" "$DB_DATABASE"
+  - it: should not wait for the database deployed by the chart when it is disabled
+    template: xwiki.yaml
+    set:
+      postgresql.enabled: true
+      initContainers.database.enabled: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")]
+  - it: should not wait by default for an external database
+    template: xwiki.yaml
+    set:
+      externalDB.host: db
+      externalDB.type: postgresql
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")]
+  - it: should keep the attempts of the database init container that are set
+    template: xwiki.yaml
+    set:
+      initContainers.database.retries: 30
+      initContainers.database.retryInterval: 1
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: DB_CHECK_RETRIES
+            value: "30"
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: DB_CHECK_INTERVAL
+            value: "1"
+  - it: should run the database init container with the security context of XWiki by default
+    template: xwiki.yaml
+    set:
+      containerSecurityContext.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].securityContext.runAsUser
+          value: 100
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].securityContext.enabled
+  - it: should run the database init container with its own security context when it is enabled
+    template: xwiki.yaml
+    set:
+      containerSecurityContext.enabled: true
+      initContainers.database.containerSecurityContext.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].securityContext.runAsUser
+          value: 0
   - it: should name the claim of a Deployment after the release
     release:
       name: release
