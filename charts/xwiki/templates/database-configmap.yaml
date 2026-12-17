@@ -1,0 +1,31 @@
+{{- $type := include "xwiki.database.type" . -}}
+{{- if $type }}
+{{- $db := index .Values $type -}}
+{{- if $db.initdbScripts }}
+{{- $fullName := include "xwiki.database.fullname" . -}}
+{{- $scripts := $db.initdbScripts -}}
+{{- if ne $type "postgresql" -}}
+{{- /* Between backquotes only the backquote needs to be escaped, whatever the SQL mode of the server */ -}}
+{{- $username := printf "`%s`" ($db.auth.username | toString | replace "`" "``") -}}
+{{- $scripts = dict -}}
+{{- range $name, $script := $db.initdbScripts -}}
+{{- if kindIs "string" $script -}}
+{{- $script = $script | replace "__USERNAME__" $username -}}
+{{- end -}}
+{{- $_ := set $scripts $name $script -}}
+{{- end -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}-initdb
+  labels:
+    {{- include "xwiki.database.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  {{- toYaml $scripts | nindent 2 }}
+{{- end }}
+{{- end }}

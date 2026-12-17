@@ -1,0 +1,103 @@
+suite: test custom jdbc
+templates:
+  - initialization-configmaps.yaml
+set:
+  customJdbc.enabled: true
+tests:
+  - it: should only use the properties of the mysql deployed by the chart by default
+    asserts: &mysql
+      - matchRegex:
+          path: data["hibernate.cfg.xml"]
+          pattern: '"connection.url">jdbc:mysql://'
+      - &singleUrl
+        notMatchRegex:
+          path: data["hibernate.cfg.xml"]
+          pattern: '(?s)"connection.url">.*"connection.url">'
+  - it: should use the mysql properties with an external mysql
+    set:
+      mysql.enabled: false
+      externalDB.type: mysql
+    asserts: *mysql
+  - it: should use the mariadb properties with an external mariadb
+    set:
+      mysql.enabled: false
+      externalDB.type: mariadb
+    asserts: &mariadb
+      - matchRegex:
+          path: data["hibernate.cfg.xml"]
+          pattern: '"connection.url">jdbc:mariadb://'
+      - *singleUrl
+  - it: should use the postgresql properties with an external postgresql
+    set:
+      mysql.enabled: false
+      externalDB.type: postgresql
+    asserts: &postgresql
+      - matchRegex:
+          path: data["hibernate.cfg.xml"]
+          pattern: '"connection.url">jdbc:postgresql://'
+      - *singleUrl
+  - it: should prefer the mysql deployed by the chart to the external database
+    set:
+      mysql.enabled: true
+      externalDB.type: postgresql
+    asserts: *mysql
+  - it: should prefer the mariadb deployed by the chart to the external database
+    set:
+      mysql.enabled: false
+      mariadb.enabled: true
+      externalDB.type: mysql
+    asserts: *mariadb
+  - it: should prefer the postgresql deployed by the chart to the external database
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+      externalDB.type: mysql
+    asserts: *postgresql
+  - it: should use the url of the common properties without type of external database
+    set:
+      mysql.enabled: false
+      customJdbc.properties:
+        connection.url: jdbc:custom://host/db
+    asserts:
+      - matchRegex:
+          path: data["hibernate.cfg.xml"]
+          pattern: '"connection.url">jdbc:custom://'
+      - *singleUrl
+  - it: should use the url of the database rather than the one of the common properties
+    set:
+      mysql.enabled: false
+      externalDB.type: mariadb
+      customJdbc.properties:
+        connection.url: jdbc:custom://host/db
+    asserts: *mariadb
+  - it: should accept a datasource instead of an url in the common properties
+    set:
+      externalDB.host: h
+      mysql.enabled: false
+      customJdbc.properties:
+        connection.datasource: java:comp/env/jdbc/xwiki
+    asserts:
+      - matchRegex:
+          path: data["hibernate.cfg.xml"]
+          pattern: '"connection.datasource">java:comp/env/jdbc/xwiki<'
+      - &noUrl
+        notMatchRegex:
+          path: data["hibernate.cfg.xml"]
+          pattern: 'connection\.url'
+  - it: should accept a datasource with the hibernate prefix in the extra config
+    set:
+      externalDB.host: h
+      mysql.enabled: false
+      customJdbc.extraConfig: |
+        <property name="hibernate.connection.datasource">java:comp/env/jdbc/xwiki</property>
+    asserts:
+      - matchRegex:
+          path: data["hibernate.cfg.xml"]
+          pattern: '"hibernate.connection.datasource">java:comp/env/jdbc/xwiki<'
+      - *noUrl
+  - it: should fail without url nor datasource
+    set:
+      mysql.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: customJdbc needs externalDB.type .* connection.url or connection.datasource

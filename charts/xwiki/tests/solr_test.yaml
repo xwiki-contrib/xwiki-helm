@@ -96,6 +96,282 @@ tests:
               persistentVolumeClaim:
                 claimName: my-claim
         template: solr-statefulset.yaml
+  - it: should install the cores from the XWiki image
+    set:
+      solr.enabled: true
+      solr.image.tag: 9.8.1
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: xwiki:lts-mysql-tomcat
+        template: solr-statefulset.yaml
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: SOLR_MAJOR_VERSION
+            value: "9"
+        template: solr-statefulset.yaml
+  - it: should use the custom XWiki image and its pull secrets to install the cores
+    set:
+      solr.enabled: true
+      image.tag: custom
+      imagePullSecrets:
+        - xwiki-registry
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: xwiki:custom
+        template: solr-statefulset.yaml
+      - equal:
+          path: spec.template.spec.imagePullSecrets
+          value:
+            - name: xwiki-registry
+        template: solr-statefulset.yaml
+  - it: should allow to load the cores with a custom image and command
+    set:
+      solr.enabled: true
+      solr.loadCores.image.registry: registry.example.com
+      solr.loadCores.image.repository: tools/xwiki-cores
+      solr.loadCores.image.tag: "1.0"
+      solr.loadCores.image.pullPolicy: Always
+      solr.loadCores.command: ["/bin/load-cores"]
+      solr.loadCores.args: ["--solr-version", '{{ include "solr.majorVersion" . }}']
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: registry.example.com/tools/xwiki-cores:1.0
+        template: solr-statefulset.yaml
+      - equal:
+          path: spec.template.spec.initContainers[0].imagePullPolicy
+          value: Always
+        template: solr-statefulset.yaml
+      - equal:
+          path: spec.template.spec.initContainers[0].command
+          value: ["/bin/load-cores"]
+        template: solr-statefulset.yaml
+      - equal:
+          path: spec.template.spec.initContainers[0].args
+          value: ["--solr-version", "9"]
+        template: solr-statefulset.yaml
+  - it: should look for the cores in Tomcat and in Jetty without relying on the exit code of unzip
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: WEBAPPS="/usr/local/tomcat/webapps /var/lib/jetty/webapps"
+      # The BusyBox unzip of Alpine images returns 0 for "unzip -l JAR FILE" even when FILE is missing
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: unzip -l "\$1" \| grep -qF "\$2"
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: unzip -l "\$[A-Z_]+" "\$[A-Z_]+"
+  - it: should write the files of an installed core only when the version of XWiki changes
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+    asserts:
+      # A restart of Solr alone must not remove the fields that the running XWiki instances added to the schema
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: \[ "\$\(cat "\./cores/\$2/\.xwiki-version" 2>/dev/null\)" = "\$VERSION" \]
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: echo "\$VERSION" > "\./cores/\$2/\.xwiki-version"
+  - it: should keep the schema of the existing cores that XWiki extends when it starts
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: if \[ "\$1" = "\$MINIMAL_CORE" \] && ls "\./cores/\$2/conf/managed-schema"\*
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: unzip -qqo "\./\$1" -x "conf/managed-schema\*" -d "\./cores/\$2"
+  - it: should look for the cores in the same folders whatever the server of the read-only support
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      initContainers.supportReadonly.as: jetty
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].args[0]
+          pattern: WEBAPPS="/usr/local/tomcat/webapps /var/lib/jetty/webapps"
+  - it: should load the cores without writing in the root file system of the image
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          value:
+            - name: xwiki-solr-tmp
+              mountPath: /tmp
+            - name: xwiki-solr-data
+              mountPath: /tmp/cores
+              subPath: data
+  - it: should load the cores with the container security context of Solr and the group of the volume
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.securityContext.fsGroup: 2000
+      solr.containerSecurityContext.readOnlyRootFilesystem: true
+      solr.containerSecurityContext.runAsUser: 8983
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            privileged: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
+            runAsGroup: 2000
+            runAsUser: 2000
+  - it: should load the cores with the group of the volume when the container security context of Solr is disabled
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.containerSecurityContext.enabled: false
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext
+          value:
+            runAsGroup: 1001
+            runAsUser: 1001
+  - it: should not load the cores when disabled
+    set:
+      solr.enabled: true
+      solr.loadCores.enabled: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers
+        template: solr-statefulset.yaml
+  - it: should not customize the start of Solr 8
+    set:
+      solr.enabled: true
+      solr.image.tag: 8.11.4-slim
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].args
+        template: solr-statefulset.yaml
+      - notExists:
+          path: spec.template.spec.containers[0].env
+        template: solr-statefulset.yaml
+  - it: should enable the analysis-extras module with Solr 9
+    set:
+      solr.enabled: true
+      solr.image.tag: 9.10.1
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].args
+        template: solr-statefulset.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: SOLR_MODULES
+              value: analysis-extras
+        template: solr-statefulset.yaml
+  - it: should start Solr 10 in user managed mode
+    set:
+      solr.enabled: true
+      solr.image.tag: custom
+      solr.majorVersion: 10
+      solr.extraEnvVars:
+        - name: SOLR_MODULES
+          value: analysis-extras,langid
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: ["solr-foreground", "--user-managed"]
+        template: solr-statefulset.yaml
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: SOLR_MODULES
+              value: analysis-extras,langid
+        template: solr-statefulset.yaml
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: SOLR_MAJOR_VERSION
+            value: "10"
+        template: solr-statefulset.yaml
+  - it: should support value and valueFrom in extraEnvVars
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.extraEnvVars:
+        - name: FOO
+          value: bar
+        - name: NUMBER
+          value: 8
+        - name: BOOLEAN
+          value: false
+        - name: SOLR_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: solr
+              key: password
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: SOLR_MODULES
+              value: analysis-extras
+            - name: FOO
+              value: bar
+            - name: NUMBER
+              value: "8"
+            - name: BOOLEAN
+              value: "false"
+            - name: SOLR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: solr
+                  key: password
+      - equal:
+          path: spec.template.spec.initContainers[0].env
+          value:
+            - name: FOO
+              value: bar
+            - name: NUMBER
+              value: "8"
+            - name: BOOLEAN
+              value: "false"
+            - name: SOLR_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: solr
+                  key: password
+            - name: SOLR_MAJOR_VERSION
+              value: "9"
+  - it: should not set SOLR_MODULES twice when it is read from a ConfigMap
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.extraEnvVars:
+        - name: SOLR_MODULES
+          valueFrom:
+            configMapKeyRef:
+              name: solr
+              key: modules
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: SOLR_MODULES
+              valueFrom:
+                configMapKeyRef:
+                  name: solr
+                  key: modules
   - it: test affinity, selector and tolerations
     set:
       solr.enabled: true
@@ -141,6 +417,27 @@ tests:
                       values:
                       - ssd
         template: solr-statefulset.yaml
-
-
-
+  - it: should select only the pods of the release
+    release:
+      name: my-release
+    set:
+      solr.enabled: true
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value: &selector
+            app.kubernetes.io/name: solr
+            app.kubernetes.io/instance: my-release
+        template: solr-statefulset.yaml
+      - equal:
+          path: spec.template.metadata.labels
+          value: *selector
+        template: solr-statefulset.yaml
+      - equal:
+          path: spec.selector
+          value: *selector
+        template: solr-service.yaml
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: my-release
+        template: solr-service.yaml

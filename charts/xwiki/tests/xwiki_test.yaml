@@ -4,6 +4,7 @@ templates:
   - configmaps.yaml
   - initialization-configmaps.yaml
   - initialization-secrets.yaml
+  - secrets.yaml
 tests:
   - it: testing default values
     documentIndex: 0
@@ -20,6 +21,31 @@ tests:
       - isNotEmpty:
           path: spec.template.metadata.annotations["checksum/initialization-secrets"]
         template: xwiki.yaml
+  - it: should restart XWiki when the Secret of the chart changes
+    template: xwiki.yaml
+    set:
+      customConfigsSecrets:
+        xwiki.cfg:
+          xwiki.superadminpassword:
+            value: secret
+    asserts:
+      - matchRegex:
+          path: spec.template.metadata.annotations["checksum/secrets"]
+          pattern: ^[0-9a-f]{64}$
+      # Not the checksum of the template when it creates no Secret
+      - notEqual:
+          path: spec.template.metadata.annotations["checksum/secrets"]
+          value: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
+  - it: should be rendered without the Secret of the chart
+    template: xwiki.yaml
+    set:
+      externalDB.customKeyRef.enabled: true
+      externalDB.customKeyRef.name: custom-secret
+      externalDB.customKeyRef.key: custom-key
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/secrets"]
+          value: 01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b
   - it: should use custom image
     set:
       image.tag: latest
@@ -162,8 +188,142 @@ tests:
       initContainers.solr.enabled: true
     asserts:
       - matchSnapshot:
-          path: spec.template.spec.initContainers[1]
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")]
         template: xwiki.yaml
+  - it: should wait by default for the Solr deployed by the chart
+    set:
+      solr.enabled: true
+    template: xwiki.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          value:
+            - name: SOLR_BASEURL
+              valueFrom:
+                configMapKeyRef:
+                  name: RELEASE-NAME-xwiki
+                  key: SOLR_BASEURL
+            - name: SOLR_CHECK_RETRIES
+              value: "120"
+            - name: SOLR_CHECK_INTERVAL
+              value: "5"
+            - name: SOLR_CHECK_TIMEOUT
+              value: "5"
+  - it: should not wait by default for an external Solr
+    set:
+      customConfigs:
+        xwiki.properties:
+          solr.type: remote
+          solr.remote.baseURL: http://solr.example.com/solr
+    template: xwiki.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")]
+  - it: should not wait for Solr when it is disabled
+    set:
+      solr.enabled: true
+      initContainers.solr.enabled: false
+    template: xwiki.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")]
+  - it: should wait for Solr with the configured image, attempts and durations
+    set:
+      solr.enabled: true
+      initContainers.solr.image: my-image:1.0
+      initContainers.solr.retries: 10
+      initContainers.solr.retryInterval: 20
+      initContainers.solr.timeout: 30
+    template: xwiki.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].image
+          value: my-image:1.0
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_CHECK_RETRIES
+            value: "10"
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_CHECK_INTERVAL
+            value: "20"
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_CHECK_TIMEOUT
+            value: "30"
+  - it: should wait for the external Solr of customConfigs
+    set:
+      initContainers.solr.enabled: true
+      customConfigs:
+        xwiki.properties:
+          solr.type: remote
+          solr.remote.baseURL: http://solr.example.com/solr
+    template: xwiki.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_BASEURL
+            value: http://solr.example.com/solr
+  - it: should wait for the external Solr of a custom secret
+    set:
+      initContainers.solr.enabled: true
+      customConfigsSecrets:
+        xwiki.properties:
+          solr.remote.baseURL:
+            secret:
+              name: my-secret
+              key: my-key
+    template: xwiki.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_BASEURL
+            valueFrom:
+              secretKeyRef:
+                name: my-secret
+                key: my-key
+  - it: should read from the secret of the chart the URL of the external Solr set in customConfigsSecrets
+    set:
+      initContainers.solr.enabled: true
+      customConfigsSecrets:
+        xwiki.properties:
+          solr.remote.baseURL:
+            value: http://user:pass@solr.example.com/solr
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].env
+          content:
+            name: SOLR_BASEURL
+            valueFrom:
+              secretKeyRef:
+                name: RELEASE-NAME-xwiki
+                key: solr_remote_baseURL
+        template: xwiki.yaml
+      - equal:
+          path: data.solr_remote_baseURL
+          value: http://user:pass@solr.example.com/solr
+          decodeBase64: true
+        template: secrets.yaml
+      - notExists:
+          path: data.SOLR_BASEURL
+        template: configmaps.yaml
+  - it: should use the security context of the XWiki container to wait for Solr
+    set:
+      solr.enabled: true
+      containerSecurityContext.enabled: true
+      containerSecurityContext.runAsUser: 999
+    template: xwiki.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].securityContext.runAsUser
+          value: 999
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-solr")].securityContext.enabled
   - it: should create an external db init container for mysql
     set:
       externalDB.customKeyRef.enabled: true
@@ -231,6 +391,122 @@ tests:
       - notExists:
           path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext
         template: xwiki.yaml
+  - it: should run the secrets init container as the user of the image by default
+    template: xwiki.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            privileged: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+  - it: should run the changeable configs init container as the user of the image by default
+    template: xwiki.yaml
+    set:
+      initContainers.supportReadonly.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-changeable-configs")].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            privileged: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+  - it: should run the secrets and changeable configs init containers with the container security context
+    template: xwiki.yaml
+    set:
+      containerSecurityContext.enabled: true
+      initContainers.supportReadonly.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].securityContext.runAsUser
+          value: 100
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-changeable-configs")].securityContext.runAsUser
+          value: 100
+  - it: should run only the volume permissions init container as root
+    template: xwiki.yaml
+    set:
+      volumePermissions.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext.runAsUser
+          value: 0
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].securityContext.capabilities
+          value:
+            drop:
+              - ALL
+            add:
+              - CHOWN
+              - DAC_OVERRIDE
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].securityContext.runAsUser
+  - it: should use the container security context for the extra init containers, not the one of the pod
+    template: xwiki.yaml
+    set:
+      securityContext.enabled: true
+      containerSecurityContext.enabled: true
+      extraInitContainers.extra.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "extra")].securityContext
+          value:
+            runAsUser: 100
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            privileged: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            fsGroup: 101
+  - it: should not set the security context of the extra init containers when only the one of the pod is enabled
+    template: xwiki.yaml
+    set:
+      securityContext.enabled: true
+      extraInitContainers.extra.enabled: true
+    asserts:
+      - exists:
+          path: spec.template.spec.initContainers[?(@.name == "extra")]
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "extra")].securityContext
+  - it: should prefer the own security context of an extra init container
+    template: xwiki.yaml
+    set:
+      securityContext.enabled: true
+      containerSecurityContext.enabled: true
+      extraInitContainers:
+        custom:
+          enabled: true
+          securityContext:
+            enabled: true
+            runAsUser: 0
+        none:
+          enabled: true
+          securityContext:
+            enabled: false
+            runAsUser: 0
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "custom")].securityContext
+          value:
+            runAsUser: 0
+      - exists:
+          path: spec.template.spec.initContainers[?(@.name == "none")]
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "none")].securityContext
   - it: should use the externalDB port for postgresql
     release:
       name: release
@@ -254,7 +530,9 @@ tests:
           path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
           content:
             name: CHECK_DB
-            value: PGPASSWORD=$DB_PASSWORD pg_isready -h $DB_HOST -p $DB_PORT -U $DB_USER -d $DB_DATABASE
+            value: >-
+              PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" -d "$DB_DATABASE"
+              -X -w -t -A -c "SELECT 1"
         template: xwiki.yaml
   - it: should use the externalDB port for mysql
     release:
@@ -279,7 +557,9 @@ tests:
           path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
           content:
             name: CHECK_DB
-            value: mysqladmin ping -h $DB_HOST -P $DB_PORT -u $DB_USER -p$DB_PASSWORD
+            value: >-
+              MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER"
+              -N -B -e "SELECT 1" "$DB_DATABASE"
         template: xwiki.yaml
   - it: should use the externalDB port for mariadb
     release:
@@ -304,7 +584,9 @@ tests:
           path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
           content:
             name: CHECK_DB
-            value: mysqladmin ping -h $DB_HOST -P $DB_PORT -u $DB_USER -p$DB_PASSWORD
+            value: >-
+              MYSQL_PWD="$DB_PASSWORD" mariadb -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER"
+              -N -B -e "SELECT 1" "$DB_DATABASE"
         template: xwiki.yaml
   - it: should read the password of an external database from the Secret of the chart
     release:
@@ -322,7 +604,7 @@ tests:
                 name: release-xwiki
                 key: DB_PASSWORD
         template: xwiki.yaml
-  - it: should read the password of the bundled MariaDB from the Secret of the chart
+  - it: should read the password of the bundled MariaDB from the Secret of the database
     release:
       name: release
     set:
@@ -335,6 +617,216 @@ tests:
             name: DB_PASSWORD
             valueFrom:
               secretKeyRef:
-                name: release-xwiki
-                key: DB_PASSWORD
+                name: release-mariadb
+                key: password
         template: xwiki.yaml
+  - it: should use the stable image of an external mysql
+    set:
+      externalDB.host: db
+      externalDB.type: mysql
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: xwiki:stable-mysql-tomcat
+        template: xwiki.yaml
+  - it: should use the stable image of an external mariadb
+    set:
+      externalDB.host: db
+      externalDB.type: mariadb
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: xwiki:stable-mariadb-tomcat
+        template: xwiki.yaml
+  - it: should use the stable image of an external postgresql
+    set:
+      externalDB.host: db
+      externalDB.type: postgresql
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: xwiki:stable-postgres-tomcat
+        template: xwiki.yaml
+  - it: should use the image without tag when the type of the external database is empty
+    set:
+      externalDB.host: db
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: xwiki
+        template: xwiki.yaml
+  - it: should use the image and the command of the database deployed by the chart rather than of the external one
+    set:
+      postgresql.enabled: true
+      externalDB.type: mysql
+      initContainers.database.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: xwiki:lts-postgres-tomcat
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.initContainers[1].env
+          content:
+            name: CHECK_DB
+            value: >-
+              PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" -X -w -t -A -c "SELECT 1"
+        template: xwiki.yaml
+  - it: should wait by default for the database deployed by the chart
+    template: xwiki.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].image
+          value: mysql:8.4
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: CHECK_DB
+            value: MYSQL_PWD="$DB_PASSWORD" mysql -h "$DB_HOST" -u "$DB_USER" -N -B -e "SELECT 1" "$DB_DATABASE"
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: DB_CHECK_RETRIES
+            value: "120"
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: DB_CHECK_INTERVAL
+            value: "5"
+  - it: should wait by default for the PostgreSQL deployed by the chart
+    template: xwiki.yaml
+    set:
+      postgresql.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].image
+          value: postgres:17
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: CHECK_DB
+            value: >-
+              PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_DATABASE" -X -w -t -A -c "SELECT 1"
+  - it: should wait by default for the MariaDB deployed by the chart
+    template: xwiki.yaml
+    set:
+      mariadb.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].image
+          value: mariadb:11.4
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: CHECK_DB
+            value: MYSQL_PWD="$DB_PASSWORD" mariadb -h "$DB_HOST" -u "$DB_USER" -N -B -e "SELECT 1" "$DB_DATABASE"
+  - it: should not wait for the database deployed by the chart when it is disabled
+    template: xwiki.yaml
+    set:
+      postgresql.enabled: true
+      initContainers.database.enabled: false
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")]
+  - it: should not wait by default for an external database
+    template: xwiki.yaml
+    set:
+      externalDB.host: db
+      externalDB.type: postgresql
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")]
+  - it: should keep the attempts of the database init container that are set
+    template: xwiki.yaml
+    set:
+      initContainers.database.retries: 30
+      initContainers.database.retryInterval: 1
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: DB_CHECK_RETRIES
+            value: "30"
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].env
+          content:
+            name: DB_CHECK_INTERVAL
+            value: "1"
+  - it: should run the database init container with the security context of XWiki by default
+    template: xwiki.yaml
+    set:
+      containerSecurityContext.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].securityContext.runAsUser
+          value: 100
+      - notExists:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].securityContext.enabled
+  - it: should run the database init container with its own security context when it is enabled
+    template: xwiki.yaml
+    set:
+      containerSecurityContext.enabled: true
+      initContainers.database.containerSecurityContext.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[?(@.name == "wait-for-db")].securityContext.runAsUser
+          value: 0
+  - it: should write the values of javaOptsSecrets and customConfigsSecrets to files without sed
+    template: xwiki.yaml
+    set:
+      javaOptsSecrets:
+        trust: {option: "-Dtrust=", value: "a"}
+      customConfigsSecrets:
+        xwiki.properties:
+          solr.remote.baseURL: {value: "http://solr:8983/solr/"}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].args[0]
+          pattern: >-
+            rm -rf /entrypoint/start\.sh /entrypoint/values\s+cp /secrets/entrypoint /entrypoint/start\.sh
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].args[0]
+          pattern: printf '%s' "\$SOLR_REMOTE_BASEURL" > /entrypoint/values/SOLR_REMOTE_BASEURL
+      - matchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].args[0]
+          pattern: printf '%s' "\$TRUST" > /entrypoint/values/TRUST
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].args[0]
+          pattern: sed
+  - it: should not write secret values without javaOptsSecrets and customConfigsSecrets
+    template: xwiki.yaml
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-secrets")].args[0]
+          pattern: /entrypoint/values/
+  - it: should name the claim of a Deployment after the release
+    release:
+      name: release
+    set:
+      workloadStateful: false
+      global.storageClass: fast
+      persistence.storageClass: slow
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: xwiki-data
+            persistentVolumeClaim:
+              claimName: release-xwiki
+        template: xwiki.yaml
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: release-xwiki
+        template: xwiki.yaml
+        documentIndex: 1
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+        template: xwiki.yaml
+        documentIndex: 1
+      - equal:
+          path: spec.storageClassName
+          value: fast
+        template: xwiki.yaml
+        documentIndex: 1

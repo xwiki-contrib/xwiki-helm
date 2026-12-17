@@ -1,0 +1,510 @@
+suite: test migrations
+templates:
+  - migrations.yaml
+release:
+  name: release
+  namespace: wiki
+tests:
+  - it: should run the migrations as pre-upgrade hooks
+    asserts:
+      - hasDocuments:
+          count: 5
+      - equal:
+          path: metadata.name
+          value: release-xwiki-migrations
+      - equal:
+          path: metadata.annotations["helm.sh/hook"]
+          value: pre-upgrade
+      - equal:
+          path: metadata.annotations["helm.sh/hook-delete-policy"]
+          value: before-hook-creation,hook-succeeded
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "0"
+        documentSelector:
+          path: kind
+          value: Job
+      - equal:
+          path: metadata.annotations["helm.sh/hook-weight"]
+          value: "-10"
+        documentSelector:
+          path: kind
+          value: ConfigMap
+  - it: should configure the job for the database of the chart
+    set:
+      migrations.skip:
+        - 0001-database-bitnami-to-official-image
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: docker.io/alpine/kubectl:1.37.1
+      - equal:
+          path: spec.template.spec.serviceAccountName
+          value: release-xwiki-migrations
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_TYPE
+            value: mysql
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_FULLNAME
+            value: release-mysql
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_MAJOR
+            value: ""
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SKIP
+            value: 0001-database-bitnami-to-official-image
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NAMESPACE
+            value: wiki
+  - it: should include the scripts and the template of the database pods
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+      imagePullSecrets:
+        - registry
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - exists:
+          path: data["run.sh"]
+      - exists:
+          path: data["lib.sh"]
+      - exists:
+          path: data["0001-database-bitnami-to-official-image.sh"]
+      - exists:
+          path: data["0002-postgresql-data-layout.sh"]
+      - exists:
+          path: data["0003-postgresql-major-upgrade.sh"]
+      - exists:
+          path: data["postgresql-major-upgrade.sh"]
+      - matchRegex:
+          path: data["database-pod.yaml"]
+          pattern: 'image: "postgres:17"'
+      - matchRegex:
+          path: data["database-pod.yaml"]
+          pattern: 'claimName: __CLAIM__'
+      - matchRegex:
+          path: data["database-pod.yaml"]
+          pattern: 'name: "registry"'
+      - matchRegex:
+          path: data["database-pod.yaml"]
+          pattern: 'name: DB_UID\s+value: "999"'
+      - matchRegex:
+          path: data["database-pod.yaml"]
+          pattern: 'name: DB_MAJOR\s+value: "17"'
+      - matchRegex:
+          path: data["database-pod.yaml"]
+          pattern: '- SETUID'
+  - it: should pass the major version of postgresql to the job and mount the sub path in the database pods
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+      postgresql.image.tag: "18"
+      postgresql.persistence.subPath: pg
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_MAJOR
+            value: "18"
+        documentSelector:
+          path: kind
+          value: Job
+      - matchRegex:
+          path: data["database-pod.yaml"]
+          pattern: 'claimName: __CLAIM__'
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - matchRegex:
+          path: data["database-pod.yaml"]
+          pattern: 'mountPath: /volume\s+subPath: pg'
+        documentSelector:
+          path: kind
+          value: ConfigMap
+  - it: should not run by default with an external database
+    set:
+      mysql.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should run with an external database when enabled explicitly
+    set:
+      mysql.enabled: false
+      migrations.enabled: true
+    asserts:
+      - notExists:
+          path: data["database-pod.yaml"]
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DB_TYPE
+            value: ""
+        documentSelector:
+          path: kind
+          value: Job
+  - it: should not run when disabled explicitly
+    set:
+      migrations.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should run with the database of the chart when enabled is an empty string
+    set:
+      migrations.enabled: ""
+    asserts:
+      - hasDocuments:
+          count: 5
+  - it: should run with postgresql when enabled is unset
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 5
+  - it: should run with the host of an external database when mysql is unset
+    set:
+      externalDB.host: db
+    asserts:
+      - hasDocuments:
+          count: 5
+      - exists:
+          path: data["0000-database-selection.sh"]
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_UNSET
+            value: "true"
+        documentSelector:
+          path: kind
+          value: Job
+  - it: should not run with the host of an external database when mysql is disabled explicitly
+    set:
+      mysql.enabled: false
+      externalDB.host: db
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should tell the job that mysql is disabled explicitly
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: MYSQL_UNSET
+            value: ""
+  - it: should tell how to find the current database when the upgrade would remove mysql
+    set:
+      postgresql.enabled: true
+    documentSelector:
+      path: kind
+      value: ConfigMap
+    asserts:
+      - matchRegex:
+          path: data["0000-database-selection.sh"]
+          pattern: 'get configmap \$FULLNAME -o jsonpath=.*DB_HOST'
+  - it: should run with an external database when XWiki is a cluster
+    set:
+      mysql.enabled: false
+      cluster.enabled: true
+      cluster.replicas: 3
+    asserts:
+      - hasDocuments:
+          count: 5
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_CLUSTER
+            value: "true"
+        documentSelector: &job
+          path: kind
+          value: Job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_REPLICAS
+            value: "3"
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_SHARED
+            value: claim
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_SHARED_CLAIM
+            value: release-xwiki-shared
+        documentSelector: *job
+      - exists:
+          path: data["0004-xwiki-node-volumes.sh"]
+        documentSelector: &configMap
+          path: kind
+          value: ConfigMap
+      - notExists:
+          path: data["xwiki-pod.yaml"]
+        documentSelector: *configMap
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["persistentvolumeclaims"]
+            verbs: ["create"]
+        documentSelector: &role
+          path: kind
+          value: Role
+  - it: should check that moving the attachments to S3 does not leave them in the shared volume
+    set:
+      mysql.enabled: false
+      cluster.enabled: true
+      customConfigs:
+        xwiki.properties:
+          store.blobStoreType: s3
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_SHARED
+            value: ""
+        documentSelector: *job
+      - matchRegex:
+          path: data["0004-xwiki-node-volumes.sh"]
+          pattern: 'elif \[ -z "\$XWIKI_SHARED" \] && echo "\$volumes" \| grep -q "\^xwiki-shared:"; then'
+        documentSelector: *configMap
+  - it: should say why the volume of a node cannot be filled from the shared one
+    set:
+      mysql.enabled: false
+      cluster.enabled: true
+      persistence.shared.existingClaim: xwiki
+    asserts:
+      - matchRegex:
+          path: data["xwiki-node-volume.sh"]
+          pattern: 'if ! cp -a "\$1" "\$VOLUME/\$\{1#"\$SHARED"/\}"; then\s+echo "ERROR: Cannot copy'
+        documentSelector: *configMap
+  - it: should fill the volumes of the nodes from an existing claim
+    set:
+      mysql.enabled: false
+      cluster.enabled: true
+      global.storageClass: fast
+      persistence:
+        size: 3Gi
+        labels:
+          a: b
+        annotations:
+          c: "{{ .Release.Name }}"
+        shared:
+          existingClaim: xwiki
+      nodeSelector:
+        disk: ssd
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_SHARED
+            value: existingClaim
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_SHARED_CLAIM
+            value: xwiki
+        documentSelector: *job
+      - contains:
+          path: rules
+          content:
+            apiGroups: ["apps"]
+            resources: ["statefulsets/scale", "deployments/scale"]
+            resourceNames: ["release-xwiki"]
+            verbs: ["get", "patch", "update"]
+        documentSelector: *role
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["persistentvolumeclaims"]
+            verbs: ["create"]
+        documentSelector: *role
+      - equal:
+          path: data["xwiki-node-claim.yaml"]
+          value: |
+            apiVersion: v1
+            kind: PersistentVolumeClaim
+            metadata:
+              name: __CLAIM__
+              labels:
+                a: b
+                app.kubernetes.io/instance: release
+                app.kubernetes.io/name: xwiki
+              annotations:
+                c: release
+                xwiki.org/migration-xwiki-node-volume: pending
+            spec:
+              accessModes:
+                - "ReadWriteOnce"
+              resources:
+                requests:
+                  storage: "3Gi"
+              storageClassName: fast
+        documentSelector: *configMap
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'name: shared\s+persistentVolumeClaim:\s+claimName: xwiki'
+        documentSelector: *configMap
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'name: shared\s+mountPath: /shared\s+readOnly: true'
+        documentSelector: *configMap
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'nodeSelector:\s+disk: ssd'
+        documentSelector: *configMap
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'runAsUser: 0'
+        documentSelector: *configMap
+  - it: should fill the volumes of the nodes from a custom volume, as the user of XWiki
+    set:
+      cluster.enabled: true
+      persistence.shared.customVolume.nfs.server: server
+      containerSecurityContext.enabled: true
+      securityContext.enabled: true
+    documentSelector: *configMap
+    asserts:
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'name: shared\s+nfs:\s+server: server'
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'fsGroup: 101'
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'runAsUser: 100'
+      - notMatchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: 'runAsUser: 0'
+  - it: should give the pods of the migrations labels that the Services of XWiki do not select
+    set:
+      cluster.enabled: true
+      persistence.shared.existingClaim: xwiki
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: migrations
+            app.kubernetes.io/instance: release
+            app.kubernetes.io/component: migrations
+        documentSelector:
+          path: kind
+          value: Job
+      - matchRegex:
+          path: data["database-pod.yaml"]
+          pattern: "labels:\\s+app.kubernetes.io/name: migrations\\s+app.kubernetes.io/instance: release\\s+"
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - matchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: "labels:\\s+app.kubernetes.io/name: migrations\\s+app.kubernetes.io/instance: release\\s+"
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - notMatchRegex:
+          path: data["xwiki-pod.yaml"]
+          pattern: "app.kubernetes.io/name: xwiki"
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - notMatchRegex:
+          path: data["database-pod.yaml"]
+          pattern: "app.kubernetes.io/name: xwiki"
+        documentSelector:
+          path: kind
+          value: ConfigMap
+  - it: should run with an external database when Solr is deployed by the chart
+    set:
+      mysql.enabled: false
+      solr.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SOLR_FULLNAME
+            value: release-xwiki-solr
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SOLR_SELECTOR
+            value: app.kubernetes.io/instance=release,app.kubernetes.io/name=solr
+        documentSelector: *job
+      - exists:
+          path: data["0005-solr-selector.sh"]
+        documentSelector: *configMap
+  - it: should run with an external database when XWiki is a Deployment
+    set:
+      mysql.enabled: false
+      workloadStateful: false
+      global.storageClass: fast
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_CLAIM
+            value: release-xwiki
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_CLAIM_STORAGE_CLASS
+            value: fast
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SOLR_FULLNAME
+            value: ""
+        documentSelector: *job
+  - it: should know the existing claim of XWiki
+    set:
+      workloadStateful: false
+      persistence.existingClaim: xwiki
+      global.storageClass: fast
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_CLAIM
+            value: xwiki
+        documentSelector: *job
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: XWIKI_CLAIM_STORAGE_CLASS
+            value: ""
+        documentSelector: *job

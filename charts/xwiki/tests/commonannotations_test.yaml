@@ -1,7 +1,10 @@
 suite: test common annotations
 templates:
   - configmaps.yaml
-  - hpa.yaml
+  - database-configmap.yaml
+  - database-secret.yaml
+  - database-service.yaml
+  - database-statefulset.yaml
   - initialization-configmaps.yaml
   - initialization-secrets.yaml
   - istio-certificate.yaml
@@ -9,6 +12,7 @@ templates:
   - istio.yaml
   - poddisruptionbudget.yaml
   - podmonitor.yaml
+  - secrets.yaml
   - xwiki.yaml
 tests:
   - it: should set several common annotations on every resource
@@ -16,7 +20,6 @@ tests:
       commonAnnotations:
         first: a
         second: b
-      autoscaling.enabled: true
       istio.enabled: true
       istio.gateway.enabled: true
       istio.tls.enabled: true
@@ -30,3 +33,17 @@ tests:
           value:
             first: a
             second: b
+  - it: should not set the common annotations on the immutable fields of the database
+    set:
+      commonAnnotations:
+        first: a
+    template: database-statefulset.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            first: a
+      - equal:
+          path: spec.volumeClaimTemplates[0].metadata
+          value:
+            name: data

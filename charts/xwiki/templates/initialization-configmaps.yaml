@@ -237,11 +237,23 @@ data:
             https://github.com/xwiki/xwiki-docker/blob/master/template/xwiki/hibernate.cfg.xml
         -->
 
+        {{- /* The database deployed by the chart wins over the external one */}}
+        {{- $dbType := include "xwiki.database.type" . | default .Values.externalDB.type }}
+        {{- $dbJdbc := get .Values.customJdbc (toString $dbType) | default dict }}
+        {{- $dbProperties := $dbJdbc.properties | default dict }}
+        {{- $common := pick .Values.customJdbc "properties" "extraConfig" }}
+        {{- if not (regexMatch "connection\\.(url|datasource)" (toJson (list $common $dbJdbc))) }}
+        {{- $types := "mysql, mariadb or postgresql" }}
+        {{- fail (printf "customJdbc needs externalDB.type (%s), connection.url or connection.datasource" $types) }}
+        {{- end }}
         {{- range $name, $value := .Values.customJdbc.properties }}
+        {{- /* The properties specific to the database win over the common ones */}}
+        {{- if not (hasKey $dbProperties $name) }}
         <property name="{{ $name }}">{{ $value }}</property>
         {{- end }}
+        {{- end }}
 
-        {{-  if or .Values.mysql.enabled (eq .Values.externalDB.type "mysql") }}
+        {{-  if eq $dbType "mysql" }}
         <!-- Specific default MySQL properties --> 
         {{- range $name, $value := .Values.customJdbc.mysql.properties }}
         <property name="{{ $name }}">{{ $value }}</property>
@@ -249,7 +261,7 @@ data:
         {{- with .Values.customJdbc.mysql.extraConfig }}
         {{- . | nindent 6 }}
         {{- end }}
-        {{-  else if or .Values.postgresql.enabled (eq .Values.externalDB.type "postgresql") }}
+        {{-  else if eq $dbType "postgresql" }}
 
         <!-- Specific default PostreSQL properties --> 
         {{- range $name, $value := .Values.customJdbc.postgresql.properties }}
@@ -258,7 +270,7 @@ data:
         {{- with .Values.customJdbc.postgresql.extraConfig }}
         {{- . | nindent 6 }}
         {{- end }}
-        {{-  else if or .Values.mariadb.enabled (eq .Values.mariadb.type "mariadb") }}
+        {{-  else if eq $dbType "mariadb" }}
 
         <!-- Specific default MariaDB properties --> 
         {{- range $name, $value := .Values.customJdbc.mariadb.properties }}

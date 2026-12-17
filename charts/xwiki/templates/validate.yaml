@@ -1,0 +1,2 @@
+{{- /* Helm always renders all the templates: the settings are checked whatever the resources to create are. */ -}}
+{{- include "xwiki.validate" . -}}

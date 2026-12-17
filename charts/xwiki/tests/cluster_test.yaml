@@ -4,48 +4,19 @@ templates:
   - configmaps.yaml
   - initialization-configmaps.yaml
   - initialization-secrets.yaml
+  - secrets.yaml
   - xwiki-headless-service.yaml
   - xwiki-sa.yaml
+  - xwiki-shared-claim.yaml
 release:
   name: release
   namespace: ns
 set:
   cluster.enabled: true
   cluster.replicas: 2
+  solr.enabled: true
 tests:
-  - it: should use KUBE_PING by default
-    asserts:
-      - hasDocuments:
-          count: 0
-        template: xwiki-headless-service.yaml
-      - matchRegex:
-          path: data["kubeping.xml"]
-          pattern: <org\.jgroups\.protocols\.kubernetes\.KUBE_PING\s+port_range="1"\s+namespace="ns"
-        template: initialization-configmaps.yaml
-        documentIndex: 0
-      - matchRegex:
-          path: stringData["entrypoint"]
-          pattern: curl -L "\${KUBEPING_URL}"
-        template: initialization-secrets.yaml
-      - matchRegex:
-          path: stringData["entrypoint"]
-          pattern: '"observation\.remote\.channels" "kubeping"'
-        template: initialization-secrets.yaml
-      - containsDocument:
-          kind: RoleBinding
-          apiVersion: rbac.authorization.k8s.io/v1
-          any: true
-        template: xwiki-sa.yaml
-      - equal:
-          path: spec.serviceName
-          value: release-xwiki
-        template: xwiki.yaml
-        documentSelector:
-          path: kind
-          value: StatefulSet
-  - it: should support DNS_PING
-    set:
-      cluster.jgroups.discovery: dnsPing
+  - it: should use DNS_PING by default
     asserts:
       - equal:
           path: metadata.name
@@ -82,6 +53,69 @@ tests:
         documentSelector:
           path: kind
           value: StatefulSet
+  - it: should support KUBE_PING
+    set:
+      cluster.jgroups.discovery: kubePing
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: xwiki-headless-service.yaml
+      - matchRegex:
+          path: data["kubeping.xml"]
+          pattern: <org\.jgroups\.protocols\.kubernetes\.KUBE_PING\s+port_range="1"\s+namespace="ns"
+        template: initialization-configmaps.yaml
+        documentIndex: 0
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: curl -f[^"]*-o "\${KUBEPING_TMP}" "\${KUBEPING_URL}"
+        template: initialization-secrets.yaml
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: KUBEPING_VERSION="3\.0\.0\.Final"
+        template: initialization-secrets.yaml
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: '"observation\.remote\.channels" "kubeping"'
+        template: initialization-secrets.yaml
+      - containsDocument:
+          kind: RoleBinding
+          apiVersion: rbac.authorization.k8s.io/v1
+          any: true
+        template: xwiki-sa.yaml
+      - equal:
+          path: spec.serviceName
+          value: release-xwiki
+        template: xwiki.yaml
+        documentSelector:
+          path: kind
+          value: StatefulSet
+  - it: should only keep the KUBE_PING jar when its download is complete
+    template: initialization-secrets.yaml
+    set:
+      cluster.jgroups.discovery: kubePing
+    asserts:
+      # A file of the volume that is not a jar is downloaded again
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: if ! unzip -tqq "\${KUBEPING_JAR}"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: -o "\${KUBEPING_TMP}" "\${KUBEPING_URL}" \|\| ! unzip -tqq "\${KUBEPING_TMP}"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: mv -f "\${KUBEPING_TMP}" "\${KUBEPING_JAR}"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: 'echo >&2 "ERROR: [^"]*\${KUBEPING_URL}[^"]*"\s+exit 1'
+  - it: should quote the URL of the KUBE_PING jar and let the shell expand its version
+    template: initialization-secrets.yaml
+    set:
+      cluster.jgroups.discovery: kubePing
+      cluster.jgroups.kube_ping.url: https://mirror/kube-ping-${KUBEPING_VERSION}.jar?a=1&b=2
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: (?m)^\s*KUBEPING_URL="https://mirror/kube-ping-\${KUBEPING_VERSION}\.jar\?a=1&b=2"$
   - it: should support TCPPING with the pods of the StatefulSet
     set:
       cluster.jgroups.discovery: tcpPing
@@ -129,14 +163,35 @@ tests:
           pattern: initial_hosts:a\[7800\],b\[7800\]}"
         template: initialization-configmaps.yaml
         documentIndex: 0
-  - it: should reject TCPPING without a StatefulSet
-    set:
-      cluster.jgroups.discovery: tcpPing
-      workloadStateful: false
+  - it: should only run the scheduled jobs on the first pod
+    template: initialization-secrets.yaml
     asserts:
-      - failedTemplate:
-          errorPattern: tcpPing requires workloadStateful=true
-        template: xwiki.yaml
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: |-
+            if \[ "\${HOSTNAME##\*-}" != "0" \]; then
+              xwiki_replace_or_add \S+/WEB-INF/xwiki\.properties "scheduler\.enabled" "false"
+            fi
+  - it: should keep the value of scheduler.enabled set in customConfigs
+    template: initialization-secrets.yaml
+    set:
+      customConfigs:
+        xwiki.properties:
+          scheduler.enabled: true
+    asserts:
+      # The last value set is the one used
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: (?s)"scheduler\.enabled" "false".+/xwiki\.properties" 'scheduler\.enabled' 'true'
+  - it: should run the scheduled jobs without cluster
+    template: initialization-secrets.yaml
+    set:
+      cluster.enabled: false
+      cluster.replicas: 1
+    asserts:
+      - notMatchRegex:
+          path: stringData["entrypoint"]
+          pattern: scheduler\.enabled
   - it: should reject an unknown discovery
     set:
       cluster.jgroups.discovery: other
@@ -144,40 +199,216 @@ tests:
       - failedTemplate:
           errorPattern: must be dnsPing, kubePing or tcpPing, not "other"
         template: xwiki.yaml
-  - it: should share one volume between the pods by default
-    template: xwiki.yaml
-    documentSelector:
-      path: kind
-      value: StatefulSet
-    asserts:
-      - notExists:
-          path: spec.volumeClaimTemplates
-      - contains:
-          path: spec.template.spec.volumes
-          content:
-            name: xwiki-data
-            persistentVolumeClaim:
-              claimName: xwiki
-  - it: should give each pod its own volume
-    template: xwiki.yaml
+  - it: should give each pod its own volume and share only the attachments
     set:
-      persistence.perPodVolumes: true
+      persistence.size: 2Gi
+      persistence.shared.size: 10Gi
+      global.storageClass: shared-class
     asserts:
       - hasDocuments:
           count: 1
+        template: xwiki.yaml
       - equal:
-          path: spec.volumeClaimTemplates[0].metadata.name
-          value: xwiki-data
+          path: spec.volumeClaimTemplates
+          value:
+            - metadata:
+                name: xwiki-data
+              spec:
+                accessModes:
+                  - ReadWriteOnce
+                resources:
+                  requests:
+                    storage: 2Gi
+                storageClassName: shared-class
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: xwiki-shared
+            persistentVolumeClaim:
+              claimName: release-xwiki-shared
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: xwiki-shared
+            mountPath: /usr/local/xwiki/data/store/file
+            subPath: store/file
+        template: xwiki.yaml
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: xwiki-data
+            mountPath: /usr/local/xwiki/data/store
+            subPath: store
+        template: xwiki.yaml
+      - equal:
+          path: metadata.name
+          value: release-xwiki-shared
+        template: xwiki-shared-claim.yaml
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+        template: xwiki-shared-claim.yaml
+      - equal:
+          path: spec
+          value:
+            accessModes:
+              - ReadWriteMany
+            resources:
+              requests:
+                storage: 10Gi
+            storageClassName: shared-class
+        template: xwiki-shared-claim.yaml
+  - it: should customize the claim of the attachments
+    template: xwiki-shared-claim.yaml
+    set:
+      commonAnnotations:
+        common: "1"
+      persistence.shared:
+        storageClass: nfs
+        annotations:
+          a: "{{ .Release.Name }}"
+        labels:
+          b: c
+        selector:
+          matchLabels:
+            volume: attachments
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            a: release
+            common: "1"
+            helm.sh/resource-policy: keep
+      - equal:
+          path: metadata.labels.b
+          value: c
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: release
+      - equal:
+          path: spec.storageClassName
+          value: nfs
+      - equal:
+          path: spec.selector.matchLabels.volume
+          value: attachments
+  - it: should share the attachments in an existing claim
+    set:
+      persistence.shared.existingClaim: xwiki
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: xwiki-shared
+            persistentVolumeClaim:
+              claimName: xwiki
+        template: xwiki.yaml
+      - hasDocuments:
+          count: 0
+        template: xwiki-shared-claim.yaml
+  - it: should share the attachments in a custom volume
+    set:
+      persistence.shared.customVolume:
+        nfs:
+          server: nfs.example.com
+          path: /exports/xwiki
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: xwiki-shared
+            nfs:
+              server: nfs.example.com
+              path: /exports/xwiki
+        template: xwiki.yaml
+      - hasDocuments:
+          count: 0
+        template: xwiki-shared-claim.yaml
+  - it: should not share a volume when the attachments are in S3
+    set:
+      customConfigs:
+        xwiki.properties:
+          store.blobStoreType: s3
+    asserts: &notShared
+      - hasDocuments:
+          count: 0
+        template: xwiki-shared-claim.yaml
       - notContains:
           path: spec.template.spec.volumes
           any: true
           content:
+            name: xwiki-shared
+        template: xwiki.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          any: true
+          content:
+            name: xwiki-shared
+        template: xwiki.yaml
+      - equal:
+          path: spec.volumeClaimTemplates[0].metadata.name
+          value: xwiki-data
+        template: xwiki.yaml
+  - it: should not share a volume when the administrator has an own directory for the attachments
+    set:
+      customConfigs:
+        xwiki.properties:
+          store.file.directory: /shared/file
+    asserts: *notShared
+  - it: should not share a volume when an extra volume already contains the attachments
+    set:
+      extraVolumeMounts:
+        - name: nfs
+          mountPath: /usr/local/xwiki/data/store/file
+    asserts: *notShared
+  - it: should not share a volume when the persistence is disabled
+    template: xwiki.yaml
+    set:
+      persistence.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
             name: xwiki-data
-  - it: should reject per-pod volumes without a StatefulSet
+            emptyDir: {}
+      - notExists:
+          path: spec.volumeClaimTemplates
+      - notContains:
+          path: spec.template.spec.volumes
+          any: true
+          content:
+            name: xwiki-shared
+  - it: should share a volume when the directory of the attachments is the default one
+    template: xwiki-shared-claim.yaml
+    set:
+      customConfigs:
+        xwiki.properties:
+          store.file.directory: /usr/local/xwiki/data/store/file/
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: should set the owner of the attachments too
+    template: xwiki.yaml
+    set:
+      volumePermissions.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "xwiki-data-permissions")].volumeMounts
+          content:
+            name: xwiki-shared
+            mountPath: /usr/local/xwiki/data/store/file
+            subPath: store/file
+  - it: should not share a volume without cluster
+    set:
+      cluster.enabled: false
+      cluster.replicas: 1
+    asserts: *notShared
+  - it: should ignore perPodVolumes=true
+    template: xwiki.yaml
     set:
       persistence.perPodVolumes: true
-      workloadStateful: false
     asserts:
-      - failedTemplate:
-          errorPattern: perPodVolumes=true requires workloadStateful=true
-        template: xwiki.yaml
+      - equal:
+          path: spec.volumeClaimTemplates[0].metadata.name
+          value: xwiki-data

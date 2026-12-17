@@ -14,69 +14,117 @@ tests:
         template: initialization-secrets.yaml
   - it: should show the warnings in the notes and in the container log
     set:
-      autoscaling.enabled: true
+      podDisruptionBudget.enabled: true
     asserts:
       - matchRegexRaw:
-          pattern: "(?m)^WARNING: autoscaling\\.enabled=true is not supported"
+          pattern: "(?m)^WARNING: podDisruptionBudget\\.minAvailable is not below cluster\\.replicas"
         template: NOTES.txt
       - matchRegex:
           path: stringData["entrypoint"]
-          pattern: "(?m)^echo >&2 'WARNING: autoscaling\\.enabled=true is not supported[^']*'$"
+          pattern: "(?m)^echo >&2 'WARNING: podDisruptionBudget\\.minAvailable is not below cluster\\.replicas[^']*'$"
         template: initialization-secrets.yaml
-  - it: should warn about several nodes without clustering
-    template: NOTES.txt
-    set:
-      cluster.replicas: 2
-    asserts:
-      - matchRegexRaw:
-          pattern: cluster\.replicas is above 1 but cluster\.enabled=false
   - it: should warn about an incomplete cluster
     template: NOTES.txt
     set:
       cluster.enabled: true
       cluster.replicas: 2
-      persistence.perPodVolumes: true
+      solr.enabled: true
+      persistence.enabled: false
       ingress.enabled: true
       ingress.annotations: null
     asserts:
       - matchRegexRaw:
-          pattern: clustering is experimental
-      - matchRegexRaw:
-          pattern: uses the embedded Solr
-      - matchRegexRaw:
           pattern: cookie affinity
       - matchRegexRaw:
           pattern: without a shared attachment store
-      - notMatchRegexRaw:
-          pattern: cluster\.enabled=false
-  - it: should only say that clustering is experimental when the cluster is complete
+  - it: should not warn about a complete cluster
     template: NOTES.txt
     set:
+      image.tag: 18.4.5-postgres-tomcat
       cluster.enabled: true
       cluster.replicas: 2
       solr.enabled: true
-      persistence.perPodVolumes: true
       ingress.enabled: true
-      customConfigs:
-        xwiki.properties:
-          store.file.directory: /shared/file
+    asserts:
+      - notMatchRegexRaw:
+          pattern: WARNING
+  - it: should warn about a cluster without an image tag
+    set:
+      cluster.enabled: true
     asserts:
       - matchRegexRaw:
-          pattern: clustering is experimental
-      - notMatchRegexRaw:
-          pattern: (Solr|affinity|attachment store)
-  - it: should accept a remote Solr and an S3 store set in customConfigs
+          pattern: "(?m)^WARNING: image\\.tag is not a full version"
+        template: NOTES.txt
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: "(?m)^echo >&2 'WARNING: image\\.tag is not a full version[^']*'$"
+        template: initialization-secrets.yaml
+  - it: should warn about a cluster using a major version
     template: NOTES.txt
     set:
       cluster.enabled: true
-      persistence.perPodVolumes: true
+      image.tag: 18-postgres-tomcat
+    asserts:
+      - matchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should warn about a cluster using a minor version
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      image.tag: 18.4-postgres-tomcat
+    asserts:
+      - matchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should warn about a cluster using a version parsed as a number
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      image.tag: 18.4
+    asserts:
+      - matchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should warn about a cluster using the LTS version
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      image.tag: lts-mysql-tomcat
+    asserts:
+      - matchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should warn about a cluster using the stable version
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      image.tag: stable
+    asserts:
+      - matchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should not warn about a cluster using a full version
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      image.tag: 18.4.5
+    asserts:
+      - notMatchRegexRaw:
+          pattern: image\.tag is not a full version
+  - it: should not warn about the image tag without clustering
+    template: NOTES.txt
+    set:
+      image.tag: stable
+    asserts:
+      - notMatchRegexRaw:
+          pattern: image\.tag
+  - it: should accept an S3 store set in customConfigs
+    template: NOTES.txt
+    set:
+      cluster.enabled: true
+      persistence.enabled: false
       customConfigs:
         xwiki.properties:
-          solr.type: remote
           store.blobStoreType: s3
     asserts:
       - notMatchRegexRaw:
-          pattern: (Solr|attachment store)
+          pattern: attachment store
   - it: should warn about a PodDisruptionBudget that blocks the node drains
     template: NOTES.txt
     set:

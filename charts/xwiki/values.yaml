@@ -2,25 +2,39 @@
 # This is a YAML-formatted file.
 # Declare variables to be passed into your templates.
 
-global:
-  security:
-    # Temporary solution for https://jira.xwiki.org/browse/HELM-103
-    allowInsecureImages: true
-
+# A cluster needs workloadStateful: true, and either solr.enabled: true or an external Solr (solr.type set to remote in
+# customConfigs). The settings that cannot give a working cluster are rejected.
+# The scheduled jobs, such as the notification emails, only run on the first pod (<fullname>-0): no scheduled job runs
+# while it is stopped, and the jobs can only be managed in the Scheduler page of this node. The other pods have
+# scheduler.enabled=false, which has no effect before XWiki 17.4.1 and 17.5.0: each node runs all the jobs. Set
+# scheduler.enabled in customConfigs (xwiki.properties) to use the same value on all the pods instead.
 cluster:
   enabled: false
+  # Number of XWiki nodes, only above 1 with a cluster
   replicas: 1
+  # All the nodes use the same xwiki.authentication.validationKey and xwiki.authentication.encryptionKey (xwiki.cfg), so
+  # that the users stay logged in when they reach another node. They are read from a Secret, except the ones set in
+  # customConfigs or customConfigsSecrets.
+  authenticationKeys:
+    # Existing Secret with the keys "validationKey" and "encryptionKey", at least 8 random ASCII characters each (the
+    # generated ones have 32). Restart all the pods after changing it: the users have to log in again.
+    # By default, a job (a Helm hook, also run by Argo CD) generates the keys in the Secret
+    # <fullname>-authentication-keys. It never changes this Secret when it exists, and Helm doesn't manage it: it's kept
+    # by the upgrades and when the release is uninstalled. The job uses the image, the scheduling, the resources and the
+    # security contexts of "migrations".
+    existingSecret: ""
   jgroups:
     port: 7800
     # How the cluster nodes find each other:
-    # - kubePing: KUBE_PING lists the pods through the Kubernetes API. It downloads the jgroups-kubernetes jar
-    #   (kube_ping.url) and creates a Role and a RoleBinding to read the pods.
     # - dnsPing: DNS_PING queries a headless Service. Nothing is downloaded and no RBAC is needed, so it also works
     #   on clusters without Internet access.
+    # - kubePing: KUBE_PING lists the pods through the Kubernetes API. It downloads the jgroups-kubernetes jar
+    #   (kube_ping.url) and creates a Role and a RoleBinding to read the pods.
     # - tcpPing: TCPPING contacts a static list of members, for networks where DNS_PING queries are not answered
-    #   properly. Requires workloadStateful: true.
-    # Switching an existing cluster to another discovery splits it in two until all its pods are restarted.
-    discovery: kubePing
+    #   properly.
+    # Switching an existing cluster to another discovery splits it in two until all its pods are restarted. The 1.x
+    # versions of the chart use kubePing by default: set it to keep the cluster together while upgrading from them.
+    discovery: dnsPing
     # Headless Service created for dnsPing and tcpPing. Defaults to <fullname>-headless.
     headlessServiceName: ""
     # DNS domain of the Kubernetes cluster, used to build the fully qualified names for dnsPing and tcpPing.
@@ -31,7 +45,16 @@ cluster:
       # The -Djgroups.tcpping.initial_hosts Java property, if set, replaces this list.
       initialHosts: []
     kube_ping:
-      version: "2.0.1.Final"
+      # Version of jgroups-kubernetes. 3.x needs Java 17 and the parsson and jakarta.json-api jars in the XWiki image.
+      # Use 2.0.3.Final with the older images that do not have them.
+      version: "3.0.0.Final"
+      # URL of the jar, in which ${KUBEPING_VERSION} is replaced. Its path has to end with the name of the jar, which is
+      # kept in the data volume and only downloaded again when it is missing or damaged.
+      # Without direct access to the Internet, either:
+      # - use an internal mirror: https://mirror.example.com/jgroups-kubernetes-${KUBEPING_VERSION}.jar
+      # - use a proxy: add https_proxy (http_proxy for an http:// URL) to extraEnvVars, with the URL of the proxy
+      # - mount the jar with extraVolumes and extraVolumeMounts, and use its path in the XWiki container:
+      #   file:///jars/jgroups-kubernetes-${KUBEPING_VERSION}.jar
       url: "https://nexus.xwiki.org/nexus/service/local/repositories/central/content/org/jgroups/kubernetes/jgroups-kubernetes/${KUBEPING_VERSION}/jgroups-kubernetes-${KUBEPING_VERSION}.jar"
 
 commonAnnotations: {}
@@ -39,7 +62,8 @@ commonAnnotations: {}
 image:
   name: xwiki
   pullPolicy: IfNotPresent
-## Image Tag useful when externalDB is been used
+  # When empty, it is chosen from the database (mysql, mariadb or postgres): lts-<database>-tomcat when the database is
+  # deployed by the chart, stable-<database>-tomcat with an external one. Without externalDB.type there is no tag.
   tag: ''
 service:
   annotations: {}
@@ -76,6 +100,9 @@ javaOpts: []
 # Secrets for any given Java option
 javaOptsSecrets:
   # The option will be included in the environment variable JAVA_OPTS and is mandatory.
+  # The value is added unchanged after the option, without its trailing line breaks, and must be on one line. With
+  # characters other than letters, digits and _ . , / : = @ % + -, the option is quoted for catalina.sh, which
+  # evaluates JAVA_OPTS: such values need an image with Tomcat.
   # The following example will create and include -Djavax.net.ssl.trustStorePassword=${TRUSTSTOREPASSWORD} in the JAVA_OPTS environment variable
   # trustStorePassword:
   #   option: "-Djavax.net.ssl.trustStorePassword="
@@ -106,6 +133,8 @@ extraVolumeMounts: []
 # Enable to choose witch kind of workload will be used: (true) StatefulSet or (false) for Deployment
 workloadStateful: true
 
+# Security context of the XWiki pod. An image that runs as a non-root user needs it enabled when the XWiki volume
+# belongs to root, so that the user can write in it (fsGroup).
 securityContext:
   enabled: false
   fsGroup: 101
@@ -127,6 +156,10 @@ volumePermissions:
   # 'chown' on the data volume, so it needs to run as root and to keep the
   # CHOWN capability (DAC_OVERRIDE is needed to traverse directories that are
   # not world readable).
+  # When containerSecurityContext is disabled, the xwiki-secrets and
+  # xwiki-changeable-configs init containers use it too, but without its user and
+  # group and with all the capabilities dropped: they run as the user of the XWiki
+  # image, or the one of securityContext.
   containerSecurityContext:
     enabled: true
     runAsUser: 0
@@ -143,168 +176,212 @@ volumePermissions:
   enabled: false
 
 ##
-## MySql chart configuration
+## MySQL configuration, deployed from the official image
 ##
-## https://github.com/bitnami/charts/tree/main/bitnami/mysql
+## https://hub.docker.com/_/mysql
 ##
 mysql:
- ## Whether to deploy a mysql server. Set false for a different database.
-  enabled: true
+  # Whether to deploy a MySQL server. When unset (null), it is deployed only when no other database is chosen: neither
+  # mariadb nor postgresql is enabled and externalDB.host is empty. To use another database, just enable it or set
+  # externalDB.host. Only one database can be enabled.
+  enabled: null
   image:
-    # Temporary solution for https://jira.xwiki.org/browse/HELM-103
-    repository: bitnamilegacy/mysql
+    repository: mysql
+    # The tag controls the version in use: a floating "major.minor" tag follows the patch releases of that series,
+    # use a full version to pin it.
+    # MySQL upgrades the data directory by itself when started with a newer version, downgrades are not supported.
+    tag: "8.4"
+    pullPolicy: IfNotPresent
   auth:
     rootPassword: "xwiki"
     username: "xwiki"
     password: "xwiki"
     database: "xwiki"
+  # Extra arguments for the server, see https://hub.docker.com/_/xwiki
+  args:
+    - --character-set-server=utf8mb4
+    - --collation-server=utf8mb4_bin
+    - --explicit-defaults-for-timestamp=1
+  # Scripts executed the first time the database is initialized. __USERNAME__ is replaced by auth.username, quoted as an
+  # SQL identifier. The rest of the scripts is kept as is (e.g. Helm templates are not rendered).
   initdbScripts:
     00-init.sql: |
-      grant all privileges on *.* to xwiki@'%'
-  primary:
-    # Changed to use UTF8mb4, check future versions if this was already changed.
-    # TODO: review explicit_defaults_for_timestamp
-    configuration: |-
-      [mysqld]
-      authentication_policy='{{- .Values.auth.authenticationPolicy | default "* ,," }}'
-      skip-name-resolve
-      explicit_defaults_for_timestamp
-      basedir=/opt/bitnami/mysql
-      plugin_dir=/opt/bitnami/mysql/lib/plugin
-      port={{ .Values.primary.containerPorts.mysql }}
-      mysqlx={{ ternary 1 0 .Values.primary.enableMySQLX }}
-      mysqlx_port={{ .Values.primary.containerPorts.mysqlx }}
-      socket=/opt/bitnami/mysql/tmp/mysql.sock
-      datadir=/bitnami/mysql/data
-      tmpdir=/opt/bitnami/mysql/tmp
-      max_allowed_packet=16M
-      bind-address=*
-      pid-file=/opt/bitnami/mysql/tmp/mysqld.pid
-      log-error=/opt/bitnami/mysql/logs/mysqld.log
-      character-set-server=utf8mb4
-      collation-server=utf8mb4_bin
-      mysql_native_password=ON
-      slow_query_log=0
-      long_query_time=10.0
-      {{- if .Values.tls.enabled }}
-      ssl_cert=/opt/bitnami/mysql/certs/{{ .Values.tls.certFilename }}
-      ssl_key=/opt/bitnami/mysql/certs/{{ .Values.tls.certKeyFilename }}
-      {{- if (include "mysql.tlsCACert" .) }}
-      ssl_ca={{ include "mysql.tlsCACert" . }}
-      {{- end }}
-      {{- end }}
-
-      [client]
-      port={{ .Values.primary.containerPorts.mysql }}
-      socket=/opt/bitnami/mysql/tmp/mysql.sock
-      default-character-set=utf8mb4
-      plugin_dir=/opt/bitnami/mysql/lib/plugin
-
-      [manager]
-      port={{ .Values.primary.containerPorts.mysql }}
-      socket=/opt/bitnami/mysql/tmp/mysql.sock
-      pid-file=/opt/bitnami/mysql/tmp/mysqld.pid
+      grant all privileges on *.* to __USERNAME__@'%'
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    # Sub path of the volume to mount
+    subPath: ""
+  resources: {}
+  # The official images run with uid/gid 999
+  podSecurityContext:
+    fsGroup: 999
+  containerSecurityContext:
+    runAsUser: 999
+    runAsGroup: 999
+    runAsNonRoot: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: "RuntimeDefault"
 
 ##
-## MariaDB chart configuration
+## MariaDB configuration, deployed from the official image
 ##
-## https://github.com/bitnami/charts/tree/main/bitnami/mariadb
+## https://hub.docker.com/_/mariadb
 ##
 mariadb:
- ## Whether to deploy a mysql server. Set false for a different database.
+  # Whether to deploy a MariaDB server. Only one database can be enabled.
   enabled: false
   image:
-    # Temporary solution for https://jira.xwiki.org/browse/HELM-103
-    repository: bitnamilegacy/mariadb
+    repository: mariadb
+    # The tag controls the version in use: a floating "major.minor" tag follows the patch releases of that series,
+    # use a full version to pin it.
+    # The data directory is upgraded by the image (MARIADB_AUTO_UPGRADE) when started with a newer version, downgrades are not supported.
+    tag: "11.4"
+    pullPolicy: IfNotPresent
   auth:
     rootPassword: "xwiki"
     username: "xwiki"
     password: "xwiki"
     database: "xwiki"
+  # Extra arguments for the server, see https://hub.docker.com/_/xwiki
+  args:
+    - --character-set-server=utf8mb4
+    - --collation-server=utf8mb4_bin
+    - --explicit-defaults-for-timestamp=1
+  # Scripts executed the first time the database is initialized. __USERNAME__ is replaced by auth.username, quoted as an
+  # SQL identifier. The rest of the scripts is kept as is (e.g. Helm templates are not rendered).
   initdbScripts:
     00-init.sql: |
-      grant all privileges on *.* to xwiki@'%'
-  primary:
-    # Changed to use UTF8mb4, check future versions if this was already changed.
-    # TODO: review explicit_defaults_for_timestamp
-    configuration: |-
-      [mysqld]
-      skip-name-resolve
-      explicit_defaults_for_timestamp
-      basedir=/opt/bitnami/mariadb
-      datadir=/bitnami/mariadb/data
-      plugin_dir=/opt/bitnami/mariadb/plugin
-      port={{ .Values.primary.containerPorts.mysql }}
-      socket=/opt/bitnami/mariadb/tmp/mysql.sock
-      tmpdir=/opt/bitnami/mariadb/tmp
-      max_allowed_packet=16M
-      bind-address=*
-      pid-file=/opt/bitnami/mariadb/tmp/mysqld.pid
-      log-error=/opt/bitnami/mariadb/logs/mysqld.log
-      character-set-server=UTF8MB4
-      collation-server=utf8mb4_general_ci
-      slow_query_log=0
-      long_query_time=10.0
-      binlog_expire_logs_seconds=2592000
-      {{- if .Values.tls.enabled }}
-      ssl_cert=/opt/bitnami/mariadb/certs/{{ .Values.tls.certFilename }}
-      ssl_key=/opt/bitnami/mariadb/certs/{{ .Values.tls.certKeyFilename }}
-      {{- if (include "mariadb.tlsCACert" .) }}
-      ssl_ca={{ include "mariadb.tlsCACert" . }}
-      {{- end }}
-      {{- end }}
-      {{- if .Values.tde.enabled }}
-      plugin_load_add=file_key_management
-      file_key_management_filename=/opt/bitnami/mariadb/tde/{{ .Values.tde.encryptedKeyFilename }}
-      file_key_management_filekey=FILE:/opt/bitnami/mariadb/tde/{{ .Values.tde.randomKeyFilename }}
-      file_key_management_encryption_algorithm={{ .Values.tde.fileKeyManagementEncryptionAlgorithm }}
-      innodb_encrypt_tables={{ .Values.tde.innodbEncryptTables }}
-      innodb_encrypt_log={{ .Values.tde.innodbEncryptLog }}
-      innodb_encrypt_temporary_tables={{ .Values.tde.innodbEncryptTemporaryTables }}
-      innodb_encryption_threads={{ .Values.tde.innodbEncryptionThreads }}
-      encrypt_tmp_disk_tables={{ .Values.tde.encryptTmpDiskTables }}
-      encrypt_tmp_files={{ .Values.tde.encryptTmpTiles }}
-      encrypt_binlog={{ .Values.tde.encryptBINLOG }}
-      aria_encrypt_tables={{ .Values.tde.ariaEncryptTables }}
-      {{- end }}
+      grant all privileges on *.* to __USERNAME__@'%'
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    # Sub path of the volume to mount
+    subPath: ""
+  resources: {}
+  # The official images run with uid/gid 999
+  podSecurityContext:
+    fsGroup: 999
+  containerSecurityContext:
+    runAsUser: 999
+    runAsGroup: 999
+    runAsNonRoot: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: "RuntimeDefault"
 
-      [client]
-      port=3306
-      socket=/opt/bitnami/mariadb/tmp/mysql.sock
-      default-character-set=utf8mb4
-
-      plugin_dir=/opt/bitnami/mariadb/plugin
-
-      [manager]
-      port=3306
-      socket=/opt/bitnami/mariadb/tmp/mysql.sock
-      pid-file=/opt/bitnami/mariadb/tmp/mysqld.pid
 ##
-## PostgreSQL chart configuration
+## PostgreSQL configuration, deployed from the official image
 ##
-## https://github.com/helm/charts/tree/master/stable/postgresql
+## https://hub.docker.com/_/postgres
 ##
 postgresql:
- ## Whether to deploy a postgresql server. Set false for a different database.
+  # Whether to deploy a PostgreSQL server. Only one database can be enabled.
   enabled: false
   image:
-    # Temporary solution for https://jira.xwiki.org/browse/HELM-103
-    repository: bitnamilegacy/postgresql
+    repository: postgres
+    # The tag controls the version in use: a floating major tag follows the minor releases of that major,
+    # use a full version to pin it.
+    # PostgreSQL does NOT upgrade the data directory between majors by itself: when the major of the tag changes on an
+    # existing volume, the migration 0003-postgresql-major-upgrade upgrades the data with pg_upgrade before the
+    # upgrade of the release (see files/migrations and migrations.enabled). Downgrades are not supported.
+    tag: "17"
+    # Major version of the image, found from the tag when empty. Set it when the tag does not start with the major
+    # (e.g. "latest"): it is the directory of the data in the volume (/var/lib/postgresql/<major>/docker, the layout
+    # of the official image since PostgreSQL 18) and the target of the upgrades of the data.
+    majorVersion: ""
+    pullPolicy: IfNotPresent
   auth:
-    postgresPassword: "xwiki"
+    # The user is created as superuser of the instance
     username: "xwiki"
     password: "xwiki"
     database: "xwiki"
-  primary:
-    initdb:
-      args: "--encoding=UTF8 --locale-provider=builtin --locale=C.UTF-8"
-  # persistence:
-  #  size: 8Gi
+  args: []
+  initdbArgs: "--encoding=UTF8 --locale-provider=builtin --locale=C.UTF-8"
+  # Scripts executed the first time the database is initialized
+  initdbScripts: {}
+  persistence:
+    enabled: true
+    size: 1Gi
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    # Sub path of the volume to mount
+    subPath: ""
+  resources: {}
+  # The official images run with uid/gid 999
+  podSecurityContext:
+    fsGroup: 999
+  containerSecurityContext:
+    runAsUser: 999
+    runAsGroup: 999
+    runAsNonRoot: true
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+    seccompProfile:
+      type: "RuntimeDefault"
 
 ##
-## For custom mysql and postgres database. Use externalDB.
-## Would be used only if postgres and mysql is disabled.
-## Set the image tag if want to use externalDB
+## Migrations executed by a job before upgrading the release (pre-upgrade hook), to apply automatically the changes
+## between versions of the chart that "helm upgrade" cannot apply by itself (e.g. immutable fields of a StatefulSet,
+## owner of the files of a volume). Each migration checks the state of the release and is skipped when not needed.
+## Helm waits for the job during "helm upgrade", within its timeout (5m by default): use a higher "--timeout" for the
+## upgrades that migrate a lot of data. See files/migrations for the migrations.
+##
+migrations:
+  # Whether to run the migrations. When unset (null), they run only when there may be something to migrate or to check:
+  # - the database is deployed by the chart (mariadb, mysql or postgresql enabled)
+  # - mysql.enabled is unset, to check that the data of XWiki is not in a MySQL server that the upgrade would remove
+  # - XWiki is a cluster (cluster.enabled) or a Deployment (workloadStateful: false)
+  # - Solr is deployed by the chart (solr.enabled)
+  # Set to true or false to override.
+  enabled: null
+  # Identifiers of the migrations to skip (name of their file without ".sh")
+  skip: []
+  # Image of the job, it needs a shell and kubectl
+  image:
+    registry: docker.io
+    repository: alpine/kubectl
+    tag: "1.37.1"
+    digest: ""
+    pullPolicy: IfNotPresent
+  # Maximum duration of the job, and of each of its steps (e.g. waiting for a pod)
+  activeDeadlineSeconds: 3600
+  stepTimeoutSeconds: 900
+  # Resources of the job and of the pods it starts
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  podSecurityContext:
+    runAsUser: 65534
+    runAsGroup: 65534
+    runAsNonRoot: true
+    seccompProfile:
+      type: "RuntimeDefault"
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+
+##
+## External database, used when its host is set and no database is enabled above (mysql, mariadb or postgresql)
 ##
 externalDB:
   password: ''
@@ -313,7 +390,8 @@ externalDB:
   host: ''
   # Port of the database, when it's not the default one of its type
   port: ''
-  # To set if database init containers are enabled, supported values are mysql, postgresql, mariadb
+  # Type of the database: mysql, mariadb or postgresql. It gives the default image of XWiki (see image.tag), the command
+  # of the database init container and the properties of customJdbc.
   type: ''
   # If set to true default secret will not be created, use custom secret
   customKeyRef:
@@ -331,19 +409,44 @@ solr:
   image:
     registry: ""
     repository: solr
-    tag: 8.11.4-slim
+    # With Solr 9+ use the full image: the "slim" one does not contain the "analysis-extras" module needed by XWiki
+    # (automatically enabled through SOLR_MODULES). Solr 10+ (supported since XWiki 18.10.0) is started
+    # in user managed mode. XWiki 16.2.0 to 18.9 needs at least Solr 9.4, and XWiki 18.10.0+ at least Solr 9.11.
+    tag: 9.11.0
     digest: ""
     pullPolicy: IfNotPresent
+  # Major version of Solr (it impacts the name of the cores and how Solr is started), found in image.tag by default
+  majorVersion: ""
   imagePullSecrets: []
   extraEnvVars: []
     # - name: FOO
     #   value: "bar"
+    # - name: SOLR_PASSWORD
+    #   valueFrom:
+    #     secretKeyRef:
+    #       name: solr
+    #       key: password
   resources: {}
-  downloadCores:
+  # Init container installing the Solr cores. By default it runs in the XWiki image and installs the cores bundled
+  # with the version of XWiki in use, found in the web application of Tomcat (/usr/local/tomcat/webapps) or of Jetty
+  # (/var/lib/jetty/webapps) with the unzip command of the image. The files of an installed core are written again
+  # only when the version of XWiki changes, except the schemas that XWiki extends when it starts, which are kept.
+  loadCores:
     enabled: true
-    image: "curlimages/curl"
-    coreUrl: "https://maven.xwiki.org/releases/org/xwiki/platform/xwiki-platform-search-solr-server-core/15.5/xwiki-platform-search-solr-server-core-15.5.jar"
-    minimalCoreUrl: "https://maven.xwiki.org/releases/org/xwiki/platform/xwiki-platform-search-solr-server-core-minimal/15.5/xwiki-platform-search-solr-server-core-minimal-15.5.zip"
+    # Image in which the cores are loaded, the XWiki image (see "image") when no repository is set
+    image:
+      registry: ""
+      repository: ""
+      tag: ""
+      digest: ""
+      # The pull policy of the XWiki image by default
+      pullPolicy: ""
+    # Custom command and/or args (templates are supported) replacing the default script. The cores must be installed
+    # in /tmp/cores (the "data" folder of the Solr volume) and the init container gets the env variables of
+    # solr.extraEnvVars and SOLR_MAJOR_VERSION.
+    command: []
+    args: []
+  # Also applied to the load-cores init container, except runAsUser and runAsGroup (see securityContext)
   containerSecurityContext:
     enabled: true
     allowPrivilegeEscalation: false
@@ -355,7 +458,7 @@ solr:
     runAsNonRoot: true
     seccompProfile:
       type: RuntimeDefault
-  # Pod-level fsGroup, also applied to the download-cores init container's
+  # Pod-level fsGroup, also applied to the load-cores init container's
   # runAsUser/runAsGroup so it can write into the fsGroup-owned cores dir.
   # Mirrors the top-level securityContext.fsGroup convention.
   securityContext:
@@ -461,6 +564,8 @@ istio:
 
 persistence:
   enabled: true
+  # The claim created for a Deployment (workloadStateful: false) is named after the release. It was named "xwiki" by the
+  # 1.x versions of the chart: set existingClaim to "xwiki" to keep the data while upgrading from them.
   existingClaim: ""
   storageClass: ""
   accessModes:
@@ -471,16 +576,36 @@ persistence:
   selector: {}
   dataSource: {}
   customVolume: {}
-  # Only used when cluster.enabled is true: give each XWiki pod its own volume instead of sharing the "xwiki" claim
-  # between all of them. Requires workloadStateful: true, and has no effect with existingClaim or customVolume.
-  # The nodes then no longer share their attachments nor their authentication keys, so also configure:
-  # - a shared attachment store: S3, or a ReadWriteMany volume (extraVolumes, extraVolumeMounts) set as
-  #   store.file.directory in customConfigs (xwiki.properties);
-  # - the same xwiki.authentication.validationKey and xwiki.authentication.encryptionKey on all the nodes, in
-  #   customConfigsSecrets (xwiki.cfg).
-  # Kubernetes refuses this change on an existing StatefulSet: delete it first with --cascade=orphan. The new volumes
-  # start empty, the previous data stays in the "xwiki" claim.
-  perPodVolumes: false
+  # With cluster.enabled, each XWiki node has its own volume, created from the settings above (existingClaim and
+  # customVolume are rejected), and shares only its attachments with the other nodes. They are in the directory
+  # "store/file" of one of, in this order:
+  # - existingClaim: an existing claim;
+  # - customVolume: any volume of a pod, for example nfs with a server and a path (no storage class is needed);
+  # - a claim created by the chart from the next settings, kept when the release is uninstalled. It's not created when
+  #   customConfigs (xwiki.properties) sets store.blobStoreType to s3 or store.file.directory to another directory.
+  # A cluster installed with a 1.x version of the chart shares everything in the "xwiki" claim: set existingClaim to
+  # "xwiki" to keep its attachments. The upgrade copies the other data to the volume of each node.
+  # To enable the cluster on an existing XWiki, first copy its attachments to the volume given here.
+  # To move the attachments of a running cluster to S3, set existingClaim to the claim in use (<fullname>-shared by
+  # default) in the upgrade that sets store.blobStoreType. XWiki moves them when it starts, if the bucket is still
+  # empty. Use cluster.replicas: 1 in this upgrade, so that no other node adds attachments to the previous store
+  # meanwhile.
+  shared:
+    existingClaim: ""
+    # On NFS with root_squash, the exported directory and its files must belong to the anonymous user of the server:
+    # otherwise the XWiki pods don't start ("failed to create subPath directory"), or the upgrade cannot copy the data.
+    customVolume: {}
+    #  nfs:
+    #    server: nfs.example.com
+    #    path: /exports/xwiki
+    storageClass: ""
+    # The nodes can only run on different Kubernetes nodes with ReadWriteMany
+    accessModes:
+      - ReadWriteMany
+    size: "500Mi"
+    annotations: {}
+    labels: {}
+    selector: {}
 
 ## Read about PostDistribution budget at https://kubernetes.io/docs/concepts/workloads/pods/disruptions/
 ## Use only on a clustered setup
@@ -533,6 +658,8 @@ hostAliases: []
 # Allow to disable configurations files in data directory.
 # By default, helm will copy configuration files from image to have always
 # most up-to-date configuration files.
+# Required with cluster.enabled=true: with false, each node would use the old configuration files of its volume
+# instead of the cluster settings.
 overrideDataConfigs: true
 
 # Custom configuration files for xwiki
@@ -540,6 +667,8 @@ customConfigs:
   # Properties key that exists, replace in line is done with value here defined.
   # If key don't exists, this key and value will be appended in that specific file.
   # This files are list of key: value that are translated as key=value in that file.
+  # The value is written unchanged, whatever its characters, so the syntax of the file applies: in xwiki.cfg and
+  # xwiki.properties, a backslash starts an escape sequence (write \\ for one backslash).
   # xwiki.cfg:
     #
   # xwiki.properties:
@@ -549,6 +678,9 @@ customConfigs:
 customConfigsSecrets:
   # Properties key that exists, replace in line is done with value here defined.
   # If key don't exists, this key and value will be appended in that specific file.
+  # The value is written unchanged, like in customConfigs, without its trailing line breaks. A value on several lines
+  # is not supported: XWiki doesn't start, and its log says which entry it is. Entries whose names differ only by
+  # their non-alphanumeric characters (e.g. a.b and a_b) or their case share the same value.
   # The following example will set xwiki.superadminpassword in the file xwiki.cfg
   # xwiki.cfg:
   #   xwiki.superadminpassword:
@@ -578,23 +710,48 @@ propertiesSecret:
 
 # Init containers for the xwiki deployment/statefullSet
 initContainers:
+  # Wait for the database before starting XWiki: when XWiki starts first on a new installation, it answers with an
+  # error until its container is restarted.
   database:
-    enabled: false
-    retries: 30
-    retryInterval: 1
+    # When unset (null), it is enabled only for the database deployed by the chart (mysql, mariadb or postgresql). Set
+    # it to true to also wait for an external database, which needs externalDB.type or command, and image. Set it to
+    # false to never wait.
+    enabled: null
+    # Number of attempts and, in seconds, the pause between two of them and the maximum duration of each one. By default
+    # XWiki waits 10 minutes, long enough for a new Kubernetes node to download the image of the database. After the
+    # last attempt, Kubernetes restarts the init container: XWiki never starts before the database.
+    retries: 120
+    retryInterval: 5
     timeout: 5
-    # Custom command to be executed in the init container
+    # Shell command that succeeds once the database is ready. By default, the client of the database (mariadb, mysql or
+    # psql) logs in with the user and the password of XWiki and runs "SELECT 1" in its database, so a wrong password
+    # keeps XWiki waiting, with the error in the log of the init container. The environment variables DB_HOST, DB_PORT
+    # (external database with a port), DB_USER, DB_PASSWORD and DB_DATABASE are available.
     # command: ''
-    # To set when using externalDB
-    # image: "mysql:latest"
+    # Image of the init container, with the client of the database. The image of the database deployed by the chart by
+    # default, required with an external database (e.g. "postgres:17").
+    # image: ""
     containerSecurityContext:
       enabled: false
       runAsUser: 0
       seccompProfile:
         type: "RuntimeDefault"
+  # Wait for Solr before starting XWiki: when XWiki starts first, the changes of the pages are not recorded (event
+  # stream, notifications) until XWiki is restarted, and they are lost.
   solr:
-    enabled: false
+    # When unset (null), it is enabled only for the Solr deployed by the chart (solr.enabled: true). Set it to true to
+    # also wait for an external Solr, whose URL is then read from solr.remote.baseURL in customConfigs or
+    # customConfigsSecrets (xwiki.properties). Set it to false to never wait.
+    enabled: null
+    # Image of the init container, which needs a shell, curl and grep. The XWiki image by default.
     image: ""
+    # Number of attempts and, in seconds, the pause between two of them and the maximum duration of each one. By default
+    # XWiki waits 10 minutes: Solr needs more than 1 minute to be reachable through its Service (see solr.probes), and a
+    # new Kubernetes node first downloads more than 1 GB of images (Solr, and XWiki to install the cores). After the
+    # last attempt, Kubernetes restarts the init container: XWiki never starts before Solr.
+    retries: 120
+    retryInterval: 5
+    timeout: 5
     # Resource requests/limits for the wait-for-solr init container.
     # If not set, inherits from the main XWiki container resources.
     resources: {}
@@ -618,6 +775,7 @@ initContainers:
     resources: {}
 
 # Additional user-defined init containers for the XWiki pod.
+# Without a securityContext of its own, an init container uses containerSecurityContext when that one is enabled.
 extraInitContainers: {}
 
 # Tomcat server.xml customization (Tomcat images only).
@@ -669,34 +827,9 @@ logback:
 #    <logger name="org.xwiki" level="debug"/>
 #    <logger name="com.xwiki" level="debug"/>
 
-# Enable Autoscaling for the xwiki deployment/statefullSet:
-# https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/
-# Autoscaling XWiki is not supported: set a fixed number of nodes with cluster.replicas.
+# Autoscaling XWiki is not supported, true is rejected: set a fixed number of nodes with cluster.replicas.
 autoscaling:
   enabled: false
-  minReplicas: 1
-  maxReplicas: 3
-  # Custom metrics to trigger the Autoscaling
-  # https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/#autoscaling-on-multiple-metrics-and-custom-metrics
-  metrics: {}
-  # - type: Resource
-  #   resource:
-  #     name: cpu
-  #     target:
-  #       type: Utilization
-  #       averageUtilization: 50
-  status: {}
-  # observedGeneration: 1
-  # lastScaleTime: <some-time>
-  # currentReplicas: 1
-  # desiredReplicas: 1
-  # currentMetrics:
-  # - type: Resource
-  #   resource:
-  #     name: cpu
-  #     current:
-  #       averageUtilization: 0
-  #       averageValue: 0
 
 # Ref: https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/
 probes:
