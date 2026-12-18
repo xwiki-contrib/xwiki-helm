@@ -152,13 +152,17 @@ spec:
           {{- range .Values.solr.extraEnvVars }}
           {{- $extraEnvVarNames = append $extraEnvVarNames .name }}
           {{- end }}
-          {{- $enableModules := and (ge (include "solr.majorVersion" . | int) 9) (not (has "SOLR_MODULES" $extraEnvVarNames)) }}
+          {{- $modules := list }}
+          {{- if ge (include "solr.majorVersion" . | int) 9 }}
+          {{- $modules = concat (list "analysis-extras") (.Values.solr.modules | default list) | uniq }}
+          {{- end }}
+          {{- $enableModules := and $modules (not (has "SOLR_MODULES" $extraEnvVarNames)) }}
           {{- if or $enableModules .Values.solr.extraEnvVars }}
           env:
           {{- if $enableModules }}
             # The search core of XWiki needs analyzers which are not part of Solr core anymore since Solr 9
             - name: SOLR_MODULES
-              value: analysis-extras
+              value: {{ join "," $modules }}
           {{- end }}
           {{- range .Values.solr.extraEnvVars }}
             - name: {{ .name  }}

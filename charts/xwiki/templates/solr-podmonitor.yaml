@@ -1,0 +1,33 @@
+{{- if and .Values.solr.enabled .Values.solr.metrics.podMonitor.enabled }}
+{{- $podMonitor := .Values.solr.metrics.podMonitor }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "solr.fullname" . }}
+  labels:
+    {{- include "solr.labels" . | nindent 4 }}
+    {{- with $podMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "solr.selectorLabels" . | nindent 6 }}
+  podMetricsEndpoints:
+    # The metrics API of Solr in Prometheus format, built into Solr 9 and 10 (no exporter process)
+    - targetPort: {{ .Values.solr.service.internalPort }}
+      path: /solr/admin/metrics
+      params:
+        wt:
+          - prometheus
+      {{- with $podMonitor.interval }}
+      interval: {{ . }}
+      {{- end }}
+      {{- with $podMonitor.scrapeTimeout }}
+      scrapeTimeout: {{ . }}
+      {{- end }}
+{{- end }}

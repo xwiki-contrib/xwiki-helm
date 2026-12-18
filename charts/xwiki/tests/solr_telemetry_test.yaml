@@ -1,0 +1,115 @@
+suite: test the telemetry options of the solr statefulset
+templates:
+  - solr-statefulset.yaml
+  - solr-podmonitor.yaml
+tests:
+  - it: should add the modules to analysis-extras
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.modules: [opentelemetry, analysis-extras, langid]
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: SOLR_MODULES
+              value: analysis-extras,opentelemetry,langid
+  - it: should add the modules with Solr 10
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.image.tag: 10.0.0
+      solr.modules: [opentelemetry]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SOLR_MODULES
+            value: analysis-extras,opentelemetry
+  - it: should not set the modules before Solr 9
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.image.tag: 8.11.4
+      solr.modules: [opentelemetry]
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env
+  - it: should prefer SOLR_MODULES of extraEnvVars to the modules
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.modules: [opentelemetry]
+      solr.extraEnvVars:
+        - name: SOLR_MODULES
+          value: analysis-extras,langid
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: SOLR_MODULES
+              value: analysis-extras,langid
+  - it: should not create a PodMonitor by default
+    template: solr-podmonitor.yaml
+    set:
+      solr.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should not create a PodMonitor without the Solr of the chart
+    template: solr-podmonitor.yaml
+    set:
+      solr.metrics.podMonitor.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should create a PodMonitor for the metrics API of Solr
+    template: solr-podmonitor.yaml
+    release:
+      name: wiki
+    set:
+      solr.enabled: true
+      solr.metrics.podMonitor.enabled: true
+    asserts:
+      - isKind:
+          of: PodMonitor
+      - equal:
+          path: metadata.name
+          value: wiki-xwiki-solr
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: solr
+            app.kubernetes.io/instance: wiki
+      - equal:
+          path: spec.podMetricsEndpoints
+          value:
+            - targetPort: 8983
+              path: /solr/admin/metrics
+              params:
+                wt: [prometheus]
+  - it: should set the labels, interval and timeout of the PodMonitor
+    template: solr-podmonitor.yaml
+    set:
+      solr.enabled: true
+      solr.metrics.podMonitor.enabled: true
+      solr.metrics.podMonitor.labels:
+        release: prometheus
+      solr.metrics.podMonitor.interval: 30s
+      solr.metrics.podMonitor.scrapeTimeout: 10s
+      commonAnnotations:
+        team: wiki
+    asserts:
+      - equal:
+          path: metadata.labels.release
+          value: prometheus
+      - equal:
+          path: metadata.annotations
+          value:
+            team: wiki
+      - equal:
+          path: spec.podMetricsEndpoints[0].interval
+          value: 30s
+      - equal:
+          path: spec.podMetricsEndpoints[0].scrapeTimeout
+          value: 10s

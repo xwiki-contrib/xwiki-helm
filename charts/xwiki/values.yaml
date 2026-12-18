@@ -465,6 +465,30 @@ solr:
     pullPolicy: IfNotPresent
   # Major version of Solr (it impacts the name of the cores and how Solr is started), found in image.tag by default
   majorVersion: ""
+  # Solr modules to enable (SOLR_MODULES, Solr 9+) in addition to analysis-extras, which the search core of XWiki
+  # needs. Not used when SOLR_MODULES is set in extraEnvVars. For example, "opentelemetry" sends the traces of Solr over
+  # OTLP, usually to an OpenTelemetry Collector; with the OpenTelemetry Java agent of XWiki (opentelemetry.javaagent),
+  # the span of a request to Solr is a child of the span of XWiki that sent it. The module is configured with the OTEL_*
+  # variables of the OpenTelemetry SDK in extraEnvVars, and is only active when OTEL_SERVICE_NAME is set:
+  #   - OTEL_SERVICE_NAME: e.g. "solr"
+  #   - OTEL_EXPORTER_OTLP_ENDPOINT: e.g. http://otel-collector.monitoring:4318
+  #   - OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf or grpc. Set it: the default depends on the version of Solr (grpc
+  #     up to Solr 10.0, http/protobuf since Solr 10.1)
+  # The spans record the query string of the requests to Solr, which holds the search terms.
+  modules: []
+  #  - opentelemetry
+  # Metrics of Solr in Prometheus format, served by Solr itself on /solr/admin/metrics?wt=prometheus (Solr 9 and 10,
+  # whose metric names differ), on the port of the Solr service. An OpenTelemetry Collector can scrape them with its
+  # Prometheus receiver.
+  metrics:
+    # Create a PodMonitor for them. It needs the CRD of the Prometheus Operator, which the target allocator of the
+    # OpenTelemetry Operator also reads.
+    podMonitor:
+      enabled: false
+      labels: {}
+      # Defaults to the interval and timeout of the Prometheus instance
+      interval: ""
+      scrapeTimeout: ""
   imagePullSecrets: []
   extraEnvVars: []
     # - name: FOO
