@@ -22,8 +22,8 @@ spec:
       labels:
         {{- include "solr.selectorLabels" . | nindent 8 }}
       annotations:
-        {{- if .Values.solr.podAnnotations }}
-        {{ .Values.solr.podAnnotations | toYaml | indent 4 }}
+        {{- with .Values.solr.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
       {{- if .Values.solr.loadCores.enabled }}

@@ -372,6 +372,19 @@ tests:
                 configMapKeyRef:
                   name: solr
                   key: modules
+  - it: should set several annotations on the pods of Solr
+    template: solr-statefulset.yaml
+    set:
+      solr.enabled: true
+      solr.podAnnotations:
+        example.com/first: one
+        example.com/second: two
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations
+          value:
+            example.com/first: one
+            example.com/second: two
   - it: test affinity, selector and tolerations
     set:
       solr.enabled: true
