@@ -1284,7 +1284,7 @@ Rejects the settings that cannot give a working XWiki: all the messages are show
   "init container would not know which server to wait for. Set solr.remote.baseURL in customConfigs or "
   "customConfigsSecrets (xwiki.properties), or leave initContainers.solr.enabled unset.") -}}
 {{- end -}}
-{{- range $value, $agent := dict "glowroot" .Values.glowroot -}}
+{{- range $value, $agent := dict "glowroot" .Values.glowroot "prometheus.javaagent" .Values.prometheus.javaagent -}}
 {{- if and $agent.enabled (not $agent.sha256) -}}
 {{- $errors = append $errors (print $value ".enabled=true is not supported without " $value ".sha256: the downloaded "
   "file would run in XWiki without a check. Set " $value ".sha256 to the SHA-256 of the file, or leave " $value

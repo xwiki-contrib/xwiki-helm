@@ -24,7 +24,9 @@ In the commands, `<fullname>` is `<release>-xwiki`, or the name of the release w
    | XWiki older than 16.2.0 with the Solr of the chart | Set [`solr.image.tag`](#solr) | 1.x, Beta.1 |
    | `autoscaling.enabled=true` | Set it to `false`, with a fixed `cluster.replicas` | 1.x, Beta.1 |
    | An image that runs as a non-root user | Set [`securityContext.enabled: true`](#images-that-run-as-a-non-root-user) | 1.x, Beta.1 |
-   | A `version` or `url` in `glowroot` | Set `glowroot.sha256` too, see [Java agents](#java-agents) | 1.x, Beta.1, Beta.2 |
+   | A `version` or `url` in `glowroot` or `prometheus.javaagent` | Set its `sha256` too, see [Java agents](#java-agents) | 1.x, Beta.1, Beta.2 |
+   | `prometheus.javaagent.enabled=true` | Check your dashboards, see [Java agents](#java-agents) | 1.x, Beta.1, Beta.2 |
+   | `prometheus.javaagent.enabled=true` and the PodMonitor of the chart | Set `prometheus.podmonitor.enabled: true`, see [Java agents](#java-agents) | 1.x, Beta.1, Beta.2 |
 
 ## Upgrade
 
@@ -170,10 +172,20 @@ the escaping.
 
 ### Java agents
 
-*From 1.x, 2.0.0-Beta.1 and Beta.2.* Glowroot is downloaded with `curl`, which all the supported images have, and
-checked against `glowroot.sha256` (HELM-167). XWiki doesn't start when the downloaded file differs: if you set
-`glowroot.version` or `glowroot.url`, also set `glowroot.sha256`, which can't be empty. A Glowroot already in the
-volume is used without a check. The default version is now 0.14.8, which supports Java 21 and 25.
+*From 1.x, 2.0.0-Beta.1 and Beta.2.* Glowroot and the Prometheus JMX exporter are downloaded with `curl`, which all the
+supported images have, and checked against `glowroot.sha256` and `prometheus.javaagent.sha256` (HELM-167,
+HELM-168). XWiki doesn't start when the downloaded file differs: if you set the `version` or the `url` of an agent,
+also set its `sha256`, which can't be empty. An agent already in the volume is used without a check.
+
+The default versions are now Glowroot 0.14.8, which supports Java 21 and 25, and the JMX exporter 1.7.0, downloaded
+from GitHub. The JMX exporter 1.x renames some JVM metrics (e.g. `jvm_memory_bytes_used` is now
+`jvm_memory_used_bytes`, see its [release notes](https://github.com/prometheus/jmx_exporter/releases/tag/1.0.1)) and
+only serves the metrics on `/metrics`, which the PodMonitor of the chart uses: update your dashboards, or set
+`prometheus.javaagent.version: 0.20.0` with its `url` and `sha256` to keep the previous version.
+
+The PodMonitor of the JMX exporter is no longer created by default, so that `prometheus.javaagent.enabled=true` alone
+installs on a cluster without the Prometheus Operator (HELM-168). If your Prometheus scrapes XWiki through this
+PodMonitor, set `prometheus.podmonitor.enabled: true`: otherwise the upgrade deletes it and the metrics of XWiki stop.
 
 Glowroot 0.14.8 doesn't read what 0.14.0 recorded: it starts a new history in `glowroot/data/data.mv.db` of the
 volume, and the old `data.h2.db` can be deleted. With Java 21 and 25, Glowroot 0.14.0 logged an error for each class
@@ -230,8 +242,6 @@ Restoring this copy was not tested.
 
 ## Known problems
 
-- `prometheus.javaagent.enabled=true` stops XWiki at its start with the official images that don't contain `wget`, such
-  as 17.10.15 and 18.10.1, unless the agent is already in the volume. The chart 1.8.0 has the same problem.
 - With the official image 18.10.1 (Java 25), XWiki sometimes doesn't finish its start with `glowroot.enabled=true`
   until the startup probe restarts the container: 7 of 20 starts in the tests with Glowroot 0.14.8, alone or with the
   JMX exporter. XWiki waits, in the start of its Infinispan caches, for a thread blocked in Glowroot

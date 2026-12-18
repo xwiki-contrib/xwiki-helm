@@ -1,0 +1,33 @@
+suite: test the PodMonitor
+templates:
+  - podmonitor.yaml
+tests:
+  - it: should not create a PodMonitor by default with the JMX exporter
+    set:
+      prometheus.javaagent.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
+  - it: should create a PodMonitor of the port of the JMX exporter when it is enabled
+    set:
+      prometheus.javaagent.enabled: true
+      prometheus.javaagent.port: 9404
+      prometheus.podmonitor.enabled: true
+      prometheus.podmonitor.labels:
+        release: prometheus
+    asserts:
+      - isKind:
+          of: PodMonitor
+      - equal:
+          path: spec.podMetricsEndpoints
+          value:
+            - targetPort: 9404
+      - equal:
+          path: metadata.labels.release
+          value: prometheus
+  - it: should not create a PodMonitor without the JMX exporter
+    set:
+      prometheus.podmonitor.enabled: true
+    asserts:
+      - hasDocuments:
+          count: 0
