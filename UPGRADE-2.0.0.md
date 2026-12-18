@@ -24,6 +24,7 @@ In the commands, `<fullname>` is `<release>-xwiki`, or the name of the release w
    | XWiki older than 16.2.0 with the Solr of the chart | Set [`solr.image.tag`](#solr) | 1.x, Beta.1 |
    | `autoscaling.enabled=true` | Set it to `false`, with a fixed `cluster.replicas` | 1.x, Beta.1 |
    | An image that runs as a non-root user | Set [`securityContext.enabled: true`](#images-that-run-as-a-non-root-user) | 1.x, Beta.1 |
+   | A `version` or `url` in `glowroot` | Set `glowroot.sha256` too, see [Java agents](#java-agents) | 1.x, Beta.1, Beta.2 |
 
 ## Upgrade
 
@@ -167,6 +168,17 @@ waited for when you set it to `true`.
 unchanged (HELM-162). If you escaped `/`, `&`, `|` or a backslash in them to work around the previous behaviour, remove
 the escaping.
 
+### Java agents
+
+*From 1.x, 2.0.0-Beta.1 and Beta.2.* Glowroot is downloaded with `curl`, which all the supported images have, and
+checked against `glowroot.sha256` (HELM-167). XWiki doesn't start when the downloaded file differs: if you set
+`glowroot.version` or `glowroot.url`, also set `glowroot.sha256`, which can't be empty. A Glowroot already in the
+volume is used without a check. The default version is now 0.14.8, which supports Java 21 and 25.
+
+Glowroot 0.14.8 doesn't read what 0.14.0 recorded: it starts a new history in `glowroot/data/data.mv.db` of the
+volume, and the old `data.h2.db` can be deleted. With Java 21 and 25, Glowroot 0.14.0 logged an error for each class
+that it couldn't read, so the old files of `glowroot/log` can be large: they can be deleted too.
+
 ## If something goes wrong
 
 ### The upgrade is stopped
@@ -218,8 +230,15 @@ Restoring this copy was not tested.
 
 ## Known problems
 
-- `glowroot.enabled=true` and `prometheus.javaagent.enabled=true` stop XWiki at its start with the official images that
-  don't contain `wget`, such as 17.10.15 and 18.10.1, unless the agent is already in the volume. The chart 1.8.0 has
-  the same problem.
+- `prometheus.javaagent.enabled=true` stops XWiki at its start with the official images that don't contain `wget`, such
+  as 17.10.15 and 18.10.1, unless the agent is already in the volume. The chart 1.8.0 has the same problem.
+- With the official image 18.10.1 (Java 25), XWiki sometimes doesn't finish its start with `glowroot.enabled=true`
+  until the startup probe restarts the container: 7 of 20 starts in the tests with Glowroot 0.14.8, alone or with the
+  JMX exporter. XWiki waits, in the start of its Infinispan caches, for a thread blocked in Glowroot
+  (`Transaction.startAuxThreadContext`). This wasn't seen with the official images 17.10.15 and 18.4.9, on the same
+  Java 25 (40 starts), nor with 18.4.5 on Java 21 (14 starts). The pre-release 0.14.9-beta.2 blocked 14 of 20 starts
+  on 18.10.1. Glowroot 0.14.0 doesn't support Java 21 and 25.
+- `glowroot.enabled=true` doesn't work with the images that start Jetty 12 on the Java module path (`--module-path` in
+  its Java command): XWiki isn't deployed (`IllegalAccessError`: a Jetty module "cannot access class org.glowroot...").
 - After a network failure between the nodes of a cluster, restart them: a node can keep showing the old version of a
   page.

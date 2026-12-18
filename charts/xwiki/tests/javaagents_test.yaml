@@ -1,0 +1,119 @@
+suite: test the Java agents
+templates:
+  - initialization-secrets.yaml
+  - validate.yaml
+  - NOTES.txt
+tests:
+  - it: should not download any agent by default
+    template: initialization-secrets.yaml
+    asserts:
+      - notMatchRegex:
+          path: stringData["entrypoint"]
+          pattern: xwiki_download_agent|-javaagent
+  - it: should download Glowroot with curl and check its SHA-256
+    template: initialization-secrets.yaml
+    set:
+      glowroot.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: stringData["entrypoint"]
+          pattern: wget
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: curl -fsSL [^\n]* -o "\$\{file\}" "\$\{url\}"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: if \[\[ "\$\{actual\}" != "\$\{sha256,,\}" \]\]; then
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: GLOWROOT_VERSION="0\.14\.8"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: xwiki_download_agent glowroot "https://github\.com/glowroot/glowroot/releases/download/v\$
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: /download/v\$\{GLOWROOT_VERSION\}/glowroot-\$\{GLOWROOT_VERSION\}-dist\.zip" "\$\{GLOWROOT_TMP\}
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: -dist\.zip" "\$\{GLOWROOT_TMP\}/glowroot\.zip" \\\n
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: \\\n +"61e49ef0eec25a74de19f5e7797c5ddeff1ab6a57e005ee1ba1de697661ebe8e"\n
+  - it: should download Glowroot only when its jar is not in the data volume
+    template: initialization-secrets.yaml
+    set:
+      glowroot.enabled: true
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: GLOWROOT_DIR="/usr/local/xwiki/data/glowroot/glowroot-\$\{GLOWROOT_VERSION\}"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: if ! unzip -tqq "\$\{GLOWROOT_DIR\}/glowroot\.jar" > /dev/null 2>&1; then\n +[^\n]*\n +GLOWROOT_TMP=
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: cp -R "\$\{GLOWROOT_TMP\}/glowroot/\." "\$\{GLOWROOT_DIR\}/"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: export JAVA_OPTS=" -javaagent:\$\{GLOWROOT_DIR\}/glowroot\.jar \$\{JAVA_OPTS\}"
+  - it: should download Glowroot from another URL, of another version, with its SHA-256
+    template: initialization-secrets.yaml
+    set:
+      glowroot:
+        enabled: true
+        version: 0.14.9-beta.2
+        url: https://mirror.example.com/glowroot-${GLOWROOT_VERSION}.zip?a=1&b=2
+        sha256: 61E49EF0EEC25A74DE19F5E7797C5DDEFF1AB6A57E005EE1BA1DE697661EBE8E
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: GLOWROOT_VERSION="0\.14\.9-beta\.2"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: xwiki_download_agent glowroot "https://mirror\.example\.com/glowroot-[^\n]+
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: /glowroot-\$\{GLOWROOT_VERSION\}\.zip\?a=1&b=2" "\$\{GLOWROOT_TMP\}/glowroot\.zip"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: \\\n +"61E49EF0EEC25A74DE19F5E7797C5DDEFF1AB6A57E005EE1BA1DE697661EBE8E"\n
+  - it: should always check the SHA-256 of a downloaded agent
+    template: initialization-secrets.yaml
+    set:
+      glowroot.enabled: true
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: \n +fi\n +actual="\$\(sha256sum "\$\{file\}"\)"\n
+  - it: should reject an empty SHA-256
+    template: validate.yaml
+    set:
+      glowroot.enabled: true
+      glowroot.sha256: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: glowroot\.enabled=true is not supported without glowroot\.sha256
+  - it: should reject an empty SHA-256 with a file in the container
+    template: validate.yaml
+    set:
+      glowroot.enabled: true
+      glowroot.url: file:///agents/glowroot-${GLOWROOT_VERSION}-dist.zip
+      glowroot.sha256: null
+    asserts:
+      - failedTemplate:
+          errorPattern: glowroot\.enabled=true is not supported without glowroot\.sha256
+  - it: should accept an empty SHA-256 of a disabled agent
+    template: validate.yaml
+    set:
+      glowroot.sha256: ""
+      prometheus.javaagent.sha256: ""
+    asserts:
+      - notFailedTemplate: {}
+  - it: should reject a SHA-256 that is not one
+    template: validate.yaml
+    set:
+      glowroot.enabled: true
+      glowroot.sha256: sha256:61e49ef0eec25a74de19f5e7797c5ddeff1ab6a57e005ee1ba1de697661ebe8e
+    asserts:
+      - failedTemplate:
+          errorPattern: glowroot\.sha256 is not a SHA-256

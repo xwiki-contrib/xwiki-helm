@@ -804,10 +804,23 @@ customTomcatServer:
   #    suffix: ".log"
   #    pattern: '%a host=%{Host}i fproto=%{X-Forwarded-Proto}i fhost=%{X-Forwarded-Host}i ffor=%{X-Forwarded-For}i &quot;%r&quot; %s'
 
+# Glowroot (https://glowroot.org), a Java agent that records the slow requests of XWiki, with a UI on port 4000 of the
+# pod (kubectl port-forward). The agent is downloaded when XWiki starts and kept in the data volume, in
+# glowroot/glowroot-<version>, with the configuration saved by its UI: it is only downloaded when missing there. With
+# the official image 18.10.1, Glowroot 0.14.8 sometimes blocks the start of XWiki until the startup probe restarts the
+# container (not seen with 17.10.15 and 18.4.9), and it doesn't work when Jetty 12 is started on the Java module path.
 glowroot:
   enabled: false
-  version: 0.14.0
+  version: 0.14.8
+  # URL of the Glowroot zip, in which ${GLOWROOT_VERSION} is replaced. Without direct access to the Internet, either:
+  # - use an internal mirror: https://mirror.example.com/glowroot-${GLOWROOT_VERSION}-dist.zip
+  # - use a proxy: add https_proxy (http_proxy for an http:// URL) to extraEnvVars, with the URL of the proxy
+  # - put the zip in the XWiki container, e.g. with an image volume or an init container (extraVolumes,
+  #   extraVolumeMounts, extraInitContainers), and use its path: file:///agents/glowroot-${GLOWROOT_VERSION}-dist.zip
   url: https://github.com/glowroot/glowroot/releases/download/v${GLOWROOT_VERSION}/glowroot-${GLOWROOT_VERSION}-dist.zip
+  # SHA-256 of the zip, checked after the download, also from a file:// URL: XWiki doesn't start when it differs, and
+  # the chart refuses an empty value. Change it with the version or the file (the release page of Glowroot gives it).
+  sha256: 61e49ef0eec25a74de19f5e7797c5ddeff1ab6a57e005ee1ba1de697661ebe8e
   properties:
     data.dir: /usr/local/xwiki/data/glowroot/data
     log.dir: /usr/local/xwiki/data/glowroot/log
