@@ -1328,6 +1328,13 @@ They are printed by a shell script, between single quotes: don't use that charac
 {{- end -}}
 
 {{/*
+Whether XWiki starts with at least one Java agent (returns "true" or "")
+*/}}
+{{- define "xwiki.javaAgents.enabled" -}}
+{{- if or .Values.customJavaAgent .Values.glowroot.enabled .Values.prometheus.javaagent.enabled -}}true{{- end -}}
+{{- end }}
+
+{{/*
 Name of the resources running the migrations
 */}}
 {{- define "xwiki.migrations.fullname" -}}

@@ -9,7 +9,7 @@ tests:
     asserts:
       - notMatchRegex:
           path: stringData["entrypoint"]
-          pattern: xwiki_download_agent|-javaagent
+          pattern: xwiki_download_agent|-javaagent|JAVA_AGENTS
   - it: should download Glowroot with curl and check its SHA-256
     template: initialization-secrets.yaml
     set:
@@ -55,7 +55,7 @@ tests:
           pattern: cp -R "\$\{GLOWROOT_TMP\}/glowroot/\." "\$\{GLOWROOT_DIR\}/"
       - matchRegex:
           path: stringData["entrypoint"]
-          pattern: export JAVA_OPTS=" -javaagent:\$\{GLOWROOT_DIR\}/glowroot\.jar \$\{JAVA_OPTS\}"
+          pattern: JAVA_AGENTS\+=" -javaagent:\$\{GLOWROOT_DIR\}/glowroot\.jar"\n
   - it: should download Glowroot from another URL, of another version, with its SHA-256
     template: initialization-secrets.yaml
     set:
@@ -105,10 +105,10 @@ tests:
           pattern: if ! unzip -tqq "\$\{PROMETHEUS_JAVAAGENT_JAR\}" > /dev/null 2>&1; then
       - matchRegex:
           path: stringData["entrypoint"]
-          pattern: PROMETHEUS_JAVAAGENT_CONFIG="12345:/configmaps/javaagentConfig\.yaml"\nexport JAVA_OPTS=
+          pattern: PROMETHEUS_JAVAAGENT_CONFIG="12345:/configmaps/javaagentConfig\.yaml"\nJAVA_AGENTS\+=
       - matchRegex:
           path: stringData["entrypoint"]
-          pattern: export JAVA_OPTS=" -javaagent:\$\{PROMETHEUS_JAVAAGENT_JAR\}=\$\{PROMETHEUS_JAVAAGENT_CONFIG\} 
+          pattern: JAVA_AGENTS\+=" -javaagent:\$\{PROMETHEUS_JAVAAGENT_JAR\}=\$\{PROMETHEUS_JAVAAGENT_CONFIG\}"\n
   - it: should download an agent from another URL, of another version, with its SHA-256
     template: initialization-secrets.yaml
     set:
@@ -186,3 +186,51 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: prometheus\.javaagent\.sha256 is not a SHA-256
+  - it: should start the three agents together, in the order of the values
+    template: initialization-secrets.yaml
+    set:
+      customJavaAgent: /agents/my-agent.jar=port=9000
+      glowroot.enabled: true
+      prometheus.javaagent.enabled: true
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: JAVA_AGENTS=""\nJAVA_AGENTS\+=" -javaagent:/agents/my-agent\.jar=port=9000"\n
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: (?s)my-agent\.jar=port=9000"\n.*\nJAVA_AGENTS\+=" -javaagent:\$\{GLOWROOT_DIR\}/glowroot\.jar"\n
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: (?s)/glowroot\.jar"\n.*\nJAVA_AGENTS\+=" -javaagent:\$\{PROMETHEUS_JAVAAGENT_JAR\}=[^\n]+\n
+  - it: should start the agents only with XWiki, not with version.sh, on Tomcat and Jetty
+    template: initialization-secrets.yaml
+    set:
+      glowroot.enabled: true
+      prometheus.javaagent.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: stringData["entrypoint"]
+          pattern: export JAVA_OPTS="? -javaagent
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: (?s)/bin/version\.sh.*\nunset properties\n.*\n +export JAVA_OPTS="\$\{JAVA_AGENTS\} \$\{JAVA_OPTS\}"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: export JAVA_OPTS="\$\{JAVA_AGENTS\} \$\{JAVA_OPTS\}"\nfi\n\nexec /usr/local/bin/docker-entrypoint\.sh
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: if \[ -d "/var/lib/jetty" \]; then\n +export JAVA_OPTIONS="\$\{JAVA_AGENTS\} \$\{JAVA_OPTIONS\}"\n
+  - it: should start a custom agent alone
+    template: initialization-secrets.yaml
+    set:
+      customJavaAgent: /agents/my-agent.jar
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: JAVA_AGENTS\+=" -javaagent:/agents/my-agent\.jar"\n
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: export JAVA_OPTS="\$\{JAVA_AGENTS\} \$\{JAVA_OPTS\}"
+      - notMatchRegex:
+          path: stringData["entrypoint"]
+          pattern: xwiki_download_agent

@@ -804,6 +804,14 @@ customTomcatServer:
   #    suffix: ".log"
   #    pattern: '%a host=%{Host}i fproto=%{X-Forwarded-Proto}i fhost=%{X-Forwarded-Host}i ffor=%{X-Forwarded-For}i &quot;%r&quot; %s'
 
+# Java agents: customJavaAgent, glowroot and prometheus.javaagent can be used alone or together, and are started in
+# this order, only in the Java process of XWiki.
+
+# Path of the jar of another Java agent in the XWiki container, followed by "=" and its options if it has some, e.g.
+# /agents/my-agent.jar=port=9000. Put the jar in the container with extraVolumes and extraVolumeMounts, e.g. from an
+# image volume or an init container (extraInitContainers).
+customJavaAgent: ""
+
 # Glowroot (https://glowroot.org), a Java agent that records the slow requests of XWiki, with a UI on port 4000 of the
 # pod (kubectl port-forward). The agent is downloaded when XWiki starts and kept in the data volume, in
 # glowroot/glowroot-<version>, with the configuration saved by its UI: it is only downloaded when missing there. With
