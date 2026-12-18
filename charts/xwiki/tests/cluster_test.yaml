@@ -181,3 +181,18 @@ tests:
       - failedTemplate:
           errorPattern: perPodVolumes=true requires workloadStateful=true
         template: xwiki.yaml
+  - it: should give each node an id of 32 characters made of the name of its pod and a hash of that name
+    template: initialization-secrets.yaml
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: XWIKI_NODE_ID="\$\(printf '%s' "\$\{HOSTNAME\}" \| tail -c 23\)-\$\(
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: \)-\$\(printf '%s' "\$\{HOSTNAME\}" \| sha256sum\)"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: XWIKI_NODE_ID="\$\{XWIKI_NODE_ID:0:32\}"
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: '"observation\.remote\.id" "\$\{XWIKI_NODE_ID\}"'
