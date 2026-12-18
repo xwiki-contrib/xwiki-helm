@@ -32,6 +32,10 @@ spec:
     metadata:
       labels:
         {{- include "xwiki.database.labels" . | nindent 8 }}
+      {{- with $db.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       {{- if .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -97,6 +101,9 @@ spec:
               value: "1"
             {{- end }}
             {{- end }}
+            {{- with $db.extraEnvVars }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           ports:
             - name: {{ $type }}
               containerPort: {{ include "xwiki.database.port" . }}
@@ -136,7 +143,13 @@ spec:
             - name: initdb
               mountPath: /docker-entrypoint-initdb.d
             {{- end }}
-      {{- if or $db.initdbScripts (not $db.persistence.enabled) $pgMaskImageVolume }}
+            {{- with $db.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        {{- with $db.sidecars }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- if or $db.initdbScripts (not $db.persistence.enabled) $pgMaskImageVolume $db.extraVolumes }}
       volumes:
         {{- if $db.initdbScripts }}
         - name: initdb
@@ -150,6 +163,9 @@ spec:
         {{- if not $db.persistence.enabled }}
         - name: data
           emptyDir: {}
+        {{- end }}
+        {{- with $db.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
         {{- end }}
       {{- end }}
   {{- if $db.persistence.enabled }}

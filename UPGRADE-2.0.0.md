@@ -20,6 +20,7 @@ In the commands, `<fullname>` is `<release>-xwiki`, or the name of the release w
    | MariaDB without `image.tag` | Set the [version of XWiki](#mariadb-set-the-version-of-xwiki), to avoid a downgrade | 1.x |
    | Only `mariadb.enabled=true` or `postgresql.enabled=true` | Say [which database to use](#choice-of-the-database) | 1.x |
    | Values of the Bitnami charts (`mysql.primary.*`, etc.) | Replace them, see [Databases](#databases-deployed-by-the-chart) | 1.x |
+   | Metrics of the database (`mysql.metrics.*`, etc.) | Replace them, see [Metrics](#metrics-of-the-database) | 1.x |
    | `solr.downloadCores` | Remove it, see [Solr](#solr) | 1.x |
    | XWiki older than 16.2.0 with the Solr of the chart | Set [`solr.image.tag`](#solr) | 1.x, Beta.1 |
    | `autoscaling.enabled=true` | Set it to `false`, with a fixed `cluster.replicas` | 1.x, Beta.1 |
@@ -55,9 +56,25 @@ The values `enabled`, `auth.username`, `auth.password`, `auth.rootPassword` (MyS
 
 - `<database>.image`: remove it if you set a Bitnami image;
 - `<database>.primary.*`: see `persistence`, `resources` and `args` of each database in
-  [values.yaml](charts/xwiki/values.yaml).
+  [values.yaml](charts/xwiki/values.yaml). `primary.podAnnotations`, `primary.extraEnvVars`, `primary.extraVolumes`,
+  `primary.extraVolumeMounts` and `primary.sidecars` are now `<database>.podAnnotations`, etc.
 
 A Bitnami database with replicas was not tested.
+
+### Metrics of the database
+
+*From 1.x.* The `<database>.metrics.*` values of the Bitnami charts are ignored: the exporter of the database
+(`mysqld_exporter` or `postgres_exporter`), its Service and its ServiceMonitor are no longer created, and their metrics
+stop after the upgrade. To keep metrics of the database, either:
+
+- read them with an OpenTelemetry Collector (not deployed by the chart) and its `mysql` or `postgresql` receiver,
+  through the Service of the database (`<release>-<database>`), with a monitoring user;
+- or run the exporter yourself next to the database with `<database>.sidecars`, and create its Service and
+  ServiceMonitor.
+
+To create the monitoring user, see the example of `extraEnvVars` and `initdbScripts` of each database in
+[values.yaml](charts/xwiki/values.yaml). Init scripts only run when the database is created: for a database upgraded
+from 1.x, run the SQL of the example once, e.g. with `kubectl exec -it <release>-mysql-0 -- mysql -u root -p`.
 
 ### Choice of the database
 

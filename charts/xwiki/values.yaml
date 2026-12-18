@@ -264,6 +264,33 @@ mysql:
     # Sub path of the volume to mount
     subPath: ""
   resources: {}
+  # Extension points of the database pod, empty by default. For instance, to monitor the database with an
+  # OpenTelemetry Collector (not deployed by the chart): its mysql receiver connects to the Service of the database
+  # with a monitoring user, created by an init script with a password from a Secret (kept out of the ConfigMap):
+  #   extraEnvVars:
+  #     - name: MONITOR_PASSWORD
+  #       valueFrom:
+  #         secretKeyRef: {name: database-monitoring, key: password}
+  #   initdbScripts:
+  #     # Sourced by the entrypoint of the image, which provides docker_process_sql
+  #     10-monitoring.sh: |
+  #       docker_process_sql <<-EOSQL
+  #         CREATE USER 'monitor'@'%' IDENTIFIED BY '${MONITOR_PASSWORD}';
+  #         GRANT PROCESS, REPLICATION CLIENT ON *.* TO 'monitor'@'%';
+  #         GRANT SELECT ON performance_schema.* TO 'monitor'@'%';
+  #       EOSQL
+  # The server can't write its slow query log to its output: write it to a file of an extra volume, and let a sidecar
+  # print it (e.g. busybox tail -F), so that the Collector's filelog receiver reads it with the other container logs.
+  # Annotations of the pod, e.g. sidecar.opentelemetry.io/inject to let the OpenTelemetry Operator add its Collector
+  podAnnotations: {}
+  # Environment variables added to the database container, after those set by the chart
+  extraEnvVars: []
+  # Volumes added to the pod, e.g. an emptyDir for a log file that a sidecar reads
+  extraVolumes: []
+  # Mounts added to the database container, e.g. for the extra volumes
+  extraVolumeMounts: []
+  # Containers added to the pod after the database container, e.g. a metrics exporter or a log reader
+  sidecars: []
   # The official images run with uid/gid 999
   podSecurityContext:
     fsGroup: 999
@@ -317,6 +344,20 @@ mariadb:
     # Sub path of the volume to mount
     subPath: ""
   resources: {}
+  # Extension points of the database pod, empty by default. The example of mysql (monitoring user, slow query log)
+  # works with MariaDB too. The mysql receiver of the OpenTelemetry Collector also reads the performance schema, off by
+  # default in MariaDB: add --performance-schema=ON to args. In a sidecar, mysqld_exporter also needs the privilege
+  # SLAVE MONITOR, which REPLICATION CLIENT includes in MySQL but not in MariaDB.
+  # Annotations of the pod, e.g. sidecar.opentelemetry.io/inject to let the OpenTelemetry Operator add its Collector
+  podAnnotations: {}
+  # Environment variables added to the database container, after those set by the chart
+  extraEnvVars: []
+  # Volumes added to the pod, e.g. an emptyDir for a log file that a sidecar reads
+  extraVolumes: []
+  # Mounts added to the database container, e.g. for the extra volumes
+  extraVolumeMounts: []
+  # Containers added to the pod after the database container, e.g. a metrics exporter or a log reader
+  sidecars: []
   # The official images run with uid/gid 999
   podSecurityContext:
     fsGroup: 999
@@ -370,6 +411,33 @@ postgresql:
     # Sub path of the volume to mount
     subPath: ""
   resources: {}
+  # Extension points of the database pod, empty by default. For instance, to monitor the database with an
+  # OpenTelemetry Collector (not deployed by the chart): its postgresql receiver connects to the Service of the
+  # database with a monitoring user, created by an init script with a password from a Secret (kept out of the
+  # ConfigMap):
+  #   extraEnvVars:
+  #     - name: MONITOR_PASSWORD
+  #       valueFrom:
+  #         secretKeyRef: {name: database-monitoring, key: password}
+  #   initdbScripts:
+  #     # Sourced by the entrypoint of the image
+  #     10-monitoring.sh: |
+  #       psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v password="$MONITOR_PASSWORD" <<-'EOSQL'
+  #         CREATE ROLE monitor LOGIN PASSWORD :'password';
+  #         GRANT pg_monitor TO monitor;
+  #       EOSQL
+  # For the top queries of the receiver, also add "-c shared_preload_libraries=pg_stat_statements" to args and
+  # "CREATE EXTENSION pg_stat_statements;" to the script.
+  # Annotations of the pod, e.g. sidecar.opentelemetry.io/inject to let the OpenTelemetry Operator add its Collector
+  podAnnotations: {}
+  # Environment variables added to the database container, after those set by the chart
+  extraEnvVars: []
+  # Volumes added to the pod, e.g. an emptyDir for a log file that a sidecar reads
+  extraVolumes: []
+  # Mounts added to the database container, e.g. for the extra volumes
+  extraVolumeMounts: []
+  # Containers added to the pod after the database container, e.g. a metrics exporter or a log reader
+  sidecars: []
   # The official images run with uid/gid 999
   podSecurityContext:
     fsGroup: 999

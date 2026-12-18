@@ -269,3 +269,494 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "Only one database can be enabled, not mysql, postgresql"
+  - it: should not add anything to the mysql pod by default
+    template: database-statefulset.yaml
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 4
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 2
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 1
+  - it: should add the podAnnotations of mysql to its pod
+    template: database-statefulset.yaml
+    set:
+      mysql.podAnnotations:
+        sidecar.opentelemetry.io/inject: "true"
+        example.org/scrape: "true"
+        example.org/port: "9104"
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations
+          value:
+            sidecar.opentelemetry.io/inject: "true"
+            example.org/scrape: "true"
+            example.org/port: "9104"
+      - isNotNullOrEmpty:
+          path: spec.template.metadata.labels
+  - it: should add the extraEnvVars of mysql after the variables of the chart
+    template: database-statefulset.yaml
+    set:
+      mysql.extraEnvVars:
+        - name: MONITOR_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-monitoring
+              key: password
+        - name: TZ
+          value: UTC
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 6
+      - equal:
+          path: spec.template.spec.containers[0].env[4]
+          value:
+            name: MONITOR_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: database-monitoring
+                key: password
+      - equal:
+          path: spec.template.spec.containers[0].env[5]
+          value:
+            name: TZ
+            value: UTC
+  - it: should add the extraVolumeMounts of mysql after the mounts of the chart
+    template: database-statefulset.yaml
+    set:
+      mysql.extraVolumeMounts:
+        - name: logs
+          mountPath: /var/log/mysql
+        - name: tls
+          mountPath: /etc/tls
+          readOnly: true
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 4
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0].name
+          value: data
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[2]
+          value:
+            name: logs
+            mountPath: /var/log/mysql
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[3]
+          value:
+            name: tls
+            mountPath: /etc/tls
+            readOnly: true
+  - it: should add the extraVolumes of mysql after the volumes of the chart
+    template: database-statefulset.yaml
+    set:
+      mysql.extraVolumes:
+        - name: logs
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: tls
+          secret:
+            secretName: database-tls
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 3
+      - equal:
+          path: spec.template.spec.volumes[1]
+          value:
+            name: logs
+            emptyDir:
+              sizeLimit: 512Mi
+      - equal:
+          path: spec.template.spec.volumes[2]
+          value:
+            name: tls
+            secret:
+              secretName: database-tls
+  - it: should add the sidecars of mysql after the database container
+    template: database-statefulset.yaml
+    set:
+      mysql.sidecars:
+        - name: exporter
+          image: exporter:1.0
+          ports:
+            - name: metrics
+              containerPort: 9104
+        - name: slow-log
+          image: busybox:1.37
+          args: ["tail", "-F", "/var/log/mysql/slow.log"]
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 3
+      # The database container stays the first one: the migrations of the chart read it
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: mysql
+      - equal:
+          path: spec.template.spec.containers[1]
+          value:
+            name: exporter
+            image: exporter:1.0
+            ports:
+              - name: metrics
+                containerPort: 9104
+      - equal:
+          path: spec.template.spec.containers[2]
+          value:
+            name: slow-log
+            image: busybox:1.37
+            args: ["tail", "-F", "/var/log/mysql/slow.log"]
+  - it: should not add anything to the mariadb pod by default
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      mariadb.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 5
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 2
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 1
+  - it: should add the podAnnotations of mariadb to its pod
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      mariadb.enabled: true
+      mariadb.podAnnotations:
+        sidecar.opentelemetry.io/inject: "true"
+        example.org/scrape: "true"
+        example.org/port: "9104"
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations
+          value:
+            sidecar.opentelemetry.io/inject: "true"
+            example.org/scrape: "true"
+            example.org/port: "9104"
+      - isNotNullOrEmpty:
+          path: spec.template.metadata.labels
+  - it: should add the extraEnvVars of mariadb after the variables of the chart
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      mariadb.enabled: true
+      mariadb.extraEnvVars:
+        - name: MONITOR_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-monitoring
+              key: password
+        - name: TZ
+          value: UTC
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 7
+      - equal:
+          path: spec.template.spec.containers[0].env[5]
+          value:
+            name: MONITOR_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: database-monitoring
+                key: password
+      - equal:
+          path: spec.template.spec.containers[0].env[6]
+          value:
+            name: TZ
+            value: UTC
+  - it: should add the extraVolumeMounts of mariadb after the mounts of the chart
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      mariadb.enabled: true
+      mariadb.extraVolumeMounts:
+        - name: logs
+          mountPath: /var/log/mariadb
+        - name: tls
+          mountPath: /etc/tls
+          readOnly: true
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 4
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0].name
+          value: data
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[2]
+          value:
+            name: logs
+            mountPath: /var/log/mariadb
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[3]
+          value:
+            name: tls
+            mountPath: /etc/tls
+            readOnly: true
+  - it: should add the extraVolumes of mariadb after the volumes of the chart
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      mariadb.enabled: true
+      mariadb.extraVolumes:
+        - name: logs
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: tls
+          secret:
+            secretName: database-tls
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 3
+      - equal:
+          path: spec.template.spec.volumes[1]
+          value:
+            name: logs
+            emptyDir:
+              sizeLimit: 512Mi
+      - equal:
+          path: spec.template.spec.volumes[2]
+          value:
+            name: tls
+            secret:
+              secretName: database-tls
+  - it: should add the sidecars of mariadb after the database container
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      mariadb.enabled: true
+      mariadb.sidecars:
+        - name: exporter
+          image: exporter:1.0
+          ports:
+            - name: metrics
+              containerPort: 9104
+        - name: slow-log
+          image: busybox:1.37
+          args: ["tail", "-F", "/var/log/mariadb/slow.log"]
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 3
+      # The database container stays the first one: the migrations of the chart read it
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: mariadb
+      - equal:
+          path: spec.template.spec.containers[1]
+          value:
+            name: exporter
+            image: exporter:1.0
+            ports:
+              - name: metrics
+                containerPort: 9104
+      - equal:
+          path: spec.template.spec.containers[2]
+          value:
+            name: slow-log
+            image: busybox:1.37
+            args: ["tail", "-F", "/var/log/mariadb/slow.log"]
+  - it: should not add anything to the postgresql pod by default
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 5
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 2
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 1
+  - it: should add the podAnnotations of postgresql to its pod
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+      postgresql.podAnnotations:
+        sidecar.opentelemetry.io/inject: "true"
+        example.org/scrape: "true"
+        example.org/port: "9104"
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations
+          value:
+            sidecar.opentelemetry.io/inject: "true"
+            example.org/scrape: "true"
+            example.org/port: "9104"
+      - isNotNullOrEmpty:
+          path: spec.template.metadata.labels
+  - it: should add the extraEnvVars of postgresql after the variables of the chart
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+      postgresql.extraEnvVars:
+        - name: MONITOR_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: database-monitoring
+              key: password
+        - name: TZ
+          value: UTC
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 7
+      - equal:
+          path: spec.template.spec.containers[0].env[5]
+          value:
+            name: MONITOR_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: database-monitoring
+                key: password
+      - equal:
+          path: spec.template.spec.containers[0].env[6]
+          value:
+            name: TZ
+            value: UTC
+  - it: should add the extraVolumeMounts of postgresql after the mounts of the chart
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+      postgresql.extraVolumeMounts:
+        - name: logs
+          mountPath: /var/log/postgresql
+        - name: tls
+          mountPath: /etc/tls
+          readOnly: true
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 4
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[0].name
+          value: data
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[2]
+          value:
+            name: logs
+            mountPath: /var/log/postgresql
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[3]
+          value:
+            name: tls
+            mountPath: /etc/tls
+            readOnly: true
+  - it: should add the extraVolumes of postgresql after the volumes of the chart
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+      postgresql.extraVolumes:
+        - name: logs
+          emptyDir:
+            sizeLimit: 512Mi
+        - name: tls
+          secret:
+            secretName: database-tls
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 3
+      - equal:
+          path: spec.template.spec.volumes[1]
+          value:
+            name: logs
+            emptyDir:
+              sizeLimit: 512Mi
+      - equal:
+          path: spec.template.spec.volumes[2]
+          value:
+            name: tls
+            secret:
+              secretName: database-tls
+  - it: should add the sidecars of postgresql after the database container
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      postgresql.enabled: true
+      postgresql.sidecars:
+        - name: exporter
+          image: exporter:1.0
+          ports:
+            - name: metrics
+              containerPort: 9104
+        - name: slow-log
+          image: busybox:1.37
+          args: ["tail", "-F", "/var/log/postgresql/slow.log"]
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 3
+      # The database container stays the first one: the migrations of the chart read it
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: postgresql
+      - equal:
+          path: spec.template.spec.containers[1]
+          value:
+            name: exporter
+            image: exporter:1.0
+            ports:
+              - name: metrics
+                containerPort: 9104
+      - equal:
+          path: spec.template.spec.containers[2]
+          value:
+            name: slow-log
+            image: busybox:1.37
+            args: ["tail", "-F", "/var/log/postgresql/slow.log"]
+  - it: should add the volumes of the pod for its extraVolumes alone
+    template: database-statefulset.yaml
+    set:
+      mysql.enabled: false
+      mariadb.enabled: true
+      mariadb.initdbScripts: null
+      mariadb.extraVolumes:
+        - name: logs
+          emptyDir: {}
+        - name: tls
+          secret:
+            secretName: database-tls
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: logs
+              emptyDir: {}
+            - name: tls
+              secret:
+                secretName: database-tls
