@@ -1100,6 +1100,86 @@ Extra user-defined init containers.
 {{- end -}}
 
 {{/*
+Init container that copies the jar of the OpenTelemetry Java agent from its image to the opentelemetry-javaagent volume.
+*/}}
+{{- define "xwiki.opentelemetry.initContainer" -}}
+{{- with .Values.opentelemetry.javaagent }}
+- name: opentelemetry-javaagent
+  {{- if .image.digest }}
+  image: {{ printf "%s@%s" .image.repository .image.digest | quote }}
+  {{- else }}
+  image: {{ printf "%s:%s" .image.repository (toString .image.tag) | quote }}
+  {{- end }}
+  imagePullPolicy: {{ .image.pullPolicy }}
+  command: ["cp", {{ .image.jarPath | quote }}, "/opentelemetry/javaagent.jar"]
+  {{- with (include "xwiki.initContainer.securityContext" $) }}
+  securityContext:
+    {{- . | nindent 4 }}
+  {{- end }}
+  resources:
+    {{- toYaml $.Values.resources | nindent 4 }}
+  volumeMounts:
+    - name: opentelemetry-javaagent
+      mountPath: /opentelemetry
+{{- end }}
+{{- end -}}
+
+{{/*
+Environment variables of the OpenTelemetry Java agent in the XWiki container. The ones of extraEnvVars come after them,
+so they take precedence.
+*/}}
+{{- define "xwiki.opentelemetry.env" -}}
+{{- $agent := .Values.opentelemetry.javaagent -}}
+{{- $fullName := include "xwiki.fullname" . -}}
+{{- /* XWiki names the thread of each request after its URL, with its query string */}}
+- name: OTEL_JAVAAGENT_ADD_THREAD_DETAILS
+  value: "false"
+{{- /* XWiki ships the OpenTelemetry API, which MySQL Connector/J and the Elasticsearch client use to make their own
+  spans as soon as the agent is there: Connector/J makes several times as many spans as the JDBC instrumentation of
+  the agent, with the name of the thread, so with the URL of the request. The agent already traces both libraries. */}}
+- name: OTEL_INSTRUMENTATION_OPENTELEMETRY_API_ENABLED
+  value: "false"
+{{- /* The list of the agent, and the parameters of XWiki that carry secrets: the CSRF token, the codes of the links
+  to reset a password and to validate an account, and the password of a login sent with GET */}}
+- name: OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS
+  value: "AWSAccessKeyId,Signature,sig,X-Goog-Signature,form_token,v,validkey,j_password"
+{{- with $agent.endpoint }}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ . | quote }}
+{{- end }}
+{{- with $agent.protocol }}
+- name: OTEL_EXPORTER_OTLP_PROTOCOL
+  value: {{ . | quote }}
+{{- end }}
+- name: OTEL_K8S_POD_NAME
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.name
+- name: OTEL_K8S_NODE_NAME
+  valueFrom:
+    fieldRef:
+      fieldPath: spec.nodeName
+{{- /* Not OTEL_SERVICE_NAME, which makes the embedded Solr look for a tracer it does not have (ERROR in the log) */}}
+{{- $attributes := list
+  (printf "service.name=%s" ($agent.serviceName | default $fullName))
+  (printf "k8s.namespace.name=%s" .Release.Namespace)
+  "k8s.pod.name=$(OTEL_K8S_POD_NAME)"
+  "k8s.node.name=$(OTEL_K8S_NODE_NAME)"
+  (printf "k8s.container.name=%s" .Chart.Name)
+  (printf "k8s.%s.name=%s" (ternary "statefulset" "deployment" .Values.workloadStateful) $fullName)
+  (printf "service.instance.id=%s.$(OTEL_K8S_POD_NAME).%s" .Release.Namespace .Chart.Name) -}}
+{{- $image := include "xwiki.imageName" . -}}
+{{- if regexMatch ":[^:/]+$" $image }}
+{{- $attributes = append $attributes (printf "service.version=%s" (regexReplaceAll "^.*:" $image "")) -}}
+{{- end }}
+{{- range $key, $value := $agent.resourceAttributes }}
+{{- $attributes = append $attributes (printf "%s=%v" $key $value) -}}
+{{- end }}
+- name: OTEL_RESOURCE_ATTRIBUTES
+  value: {{ join "," $attributes | quote }}
+{{- end -}}
+
+{{/*
 JGroups discovery used by the XWiki cluster: dnsPing, kubePing or tcpPing.
 */}}
 {{- define "xwiki.jgroups.discovery" -}}
@@ -1324,6 +1404,30 @@ They are printed by a shell script, between single quotes: don't use that charac
 {{- $warnings = append $warnings "podDisruptionBudget.minAvailable is not below cluster.replicas: draining a Kubernetes node that runs XWiki is blocked." -}}
 {{- end -}}
 {{- end -}}
+{{- if .Values.opentelemetry.javaagent.enabled -}}
+{{- $env := dict -}}
+{{- range .Values.extraEnvVars -}}
+{{- $_ := set $env .name (toString (.value | default "")) -}}
+{{- end -}}
+{{- $endpoints := list "OTEL_EXPORTER_OTLP_ENDPOINT" "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
+  "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT" "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT" "OTEL_JAVAAGENT_CONFIGURATION_FILE" -}}
+{{- $endpoint := .Values.opentelemetry.javaagent.endpoint -}}
+{{- range $endpoints -}}
+{{- if hasKey $env . -}}
+{{- $endpoint = . -}}
+{{- end -}}
+{{- end -}}
+{{- if not $endpoint -}}
+{{- $warnings = append $warnings (print "opentelemetry.javaagent.endpoint is empty: the OpenTelemetry agent sends to "
+  "http://localhost:4318, where there is usually no collector.") -}}
+{{- end -}}
+{{- if and .Values.prometheus.javaagent.enabled (ne (get $env "OTEL_METRICS_EXPORTER") "none")
+  (ne (get $env "OTEL_INSTRUMENTATION_RUNTIME_TELEMETRY_ENABLED") "false") -}}
+{{- $warnings = append $warnings (print "opentelemetry.javaagent and prometheus.javaagent both export the JVM metrics: "
+  "set OTEL_INSTRUMENTATION_RUNTIME_TELEMETRY_ENABLED to false in extraEnvVars to keep only the ones of the JMX "
+  "exporter.") -}}
+{{- end -}}
+{{- end -}}
 {{- join "\n" $warnings -}}
 {{- end -}}
 
@@ -1331,7 +1435,8 @@ They are printed by a shell script, between single quotes: don't use that charac
 Whether XWiki starts with at least one Java agent (returns "true" or "")
 */}}
 {{- define "xwiki.javaAgents.enabled" -}}
-{{- if or .Values.customJavaAgent .Values.glowroot.enabled .Values.prometheus.javaagent.enabled -}}true{{- end -}}
+{{- if or .Values.customJavaAgent .Values.glowroot.enabled .Values.prometheus.javaagent.enabled
+  .Values.opentelemetry.javaagent.enabled -}}true{{- end -}}
 {{- end }}
 
 {{/*

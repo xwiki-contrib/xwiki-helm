@@ -920,6 +920,62 @@ prometheus:
     enabled: false
     labels: {}
 
+# OpenTelemetry Java agent (https://opentelemetry.io/docs/zero-code/java/agent/): sends the traces, the metrics and the
+# logs of XWiki over OTLP, usually to an OpenTelemetry Collector. An init container copies the jar of the agent from an
+# image, so nothing is downloaded when XWiki starts, and it works with any user and a read-only root file system.
+# Without access to the image's registry, copy the image to your own registry and set image.repository.
+# The agent doesn't stop XWiki when the endpoint can't be reached: it drops what it can't send and logs an error.
+# It can be used with the other Java agents, and is started after them. With prometheus.javaagent, both export the
+# metrics of the JVM: set OTEL_INSTRUMENTATION_RUNTIME_TELEMETRY_ENABLED to false to keep only the ones of the exporter.
+# Any other setting of the agent is an environment variable in extraEnvVars, which can be read from a Secret (see
+# https://opentelemetry.io/docs/languages/java/configuration/), for example:
+#   - OTEL_EXPORTER_OTLP_HEADERS: headers sent to the endpoint, e.g. "Authorization=Bearer <token>"
+#   - OTEL_EXPORTER_OTLP_CERTIFICATE: file of the authority that signed the certificate of an https endpoint, mounted
+#     with extraVolumes and extraVolumeMounts
+#   - OTEL_JAVAAGENT_CONFIGURATION_FILE: file of otel.* properties, e.g. written by a secret manager
+#   - OTEL_TRACES_EXPORTER, OTEL_METRICS_EXPORTER, OTEL_LOGS_EXPORTER: "none" to stop sending a signal
+#   - OTEL_METRICS_EXPORTER: "prometheus" to serve the metrics on /metrics on port 9464 of the pod
+#     (OTEL_EXPORTER_PROMETHEUS_PORT), for a Prometheus that scrapes them, instead of sending them. The Service and
+#     the PodMonitor of the chart don't include this port.
+#   - OTEL_TRACES_SAMPLER and OTEL_TRACES_SAMPLER_ARG, e.g. "parentbased_traceidratio" and "0.1"
+#   - OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS: query parameters whose values are
+#     replaced by REDACTED in the URLs. The chart sets the ones of the agent and the ones of XWiki that carry secrets:
+#     "AWSAccessKeyId,Signature,sig,X-Goog-Signature,form_token,v,validkey,j_password". A new value replaces this list.
+# The chart sets OTEL_RESOURCE_ATTRIBUTES and the ones below, unless they are set in extraEnvVars. It also sets
+# OTEL_JAVAAGENT_ADD_THREAD_DETAILS to false: the name of the thread of a request is its URL, with its query string,
+# which can hold tokens. And it sets OTEL_INSTRUMENTATION_OPENTELEMETRY_API_ENABLED to false: the libraries of XWiki
+# that use the OpenTelemetry API, MySQL Connector/J and the Elasticsearch client, then make no spans of their own, which
+# the agent already makes. Connector/J makes several times as many, with the name of the thread. If you set it to true,
+# e.g. for an extension that uses this API, add openTelemetry=DISABLED to the JDBC parameters of MySQL (JDBC_PARAMS in
+# extraEnvVars, after the default ones of the image). Avoid OTEL_SERVICE_NAME, which makes the embedded Solr log an
+# ERROR at each start: use serviceName.
+opentelemetry:
+  javaagent:
+    enabled: false
+    image:
+      # Image with the jar of the agent and a "cp" command. By default, the image published by the OpenTelemetry
+      # Operator, whose tag is the version of the agent.
+      repository: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-java
+      tag: "2.34.0"
+      # Digest of the image (sha256:...), used instead of the tag when set.
+      digest: ""
+      pullPolicy: IfNotPresent
+      # Path of the jar in the image
+      jarPath: /javaagent.jar
+    # OTEL_EXPORTER_OTLP_ENDPOINT, e.g. http://otel-collector.monitoring:4318 (http/protobuf) or :4317 (grpc). When
+    # empty, the agent sends to http://localhost:4318, and the chart shows a warning unless an endpoint is set in
+    # extraEnvVars.
+    endpoint: ""
+    # OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf (the default of the agent) or grpc
+    protocol: ""
+    # Name of the service, in the resource attributes. Defaults to the full name of the release.
+    serviceName: ""
+    # Added to the resource attributes set by the chart: service.name, k8s.namespace.name, k8s.pod.name, k8s.node.name,
+    # k8s.container.name, k8s.statefulset.name or k8s.deployment.name, service.instance.id (<namespace>.<pod>.xwiki)
+    # and service.version (the tag of the image). Percent-encode the commas and equal signs of the values.
+    resourceAttributes: {}
+    #  deployment.environment.name: production
+
 customJdbc:
   enabled: false
   properties:

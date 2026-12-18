@@ -46,6 +46,9 @@ spec:
         {{- include "xwiki.initSupportReadonly" . | nindent 8 }}
         {{- include "xwiki.initContainersSecrets" . | nindent 8 }}
         {{- include "xwiki.extraInitContainers" . | nindent 8 }}
+        {{- if .Values.opentelemetry.javaagent.enabled }}
+        {{- include "xwiki.opentelemetry.initContainer" . | nindent 8 }}
+        {{- end }}
       {{- with include "xwiki.initContainers" . | trim }}
         {{- . | nindent 8 }}
       {{- end }}
@@ -74,6 +77,9 @@ spec:
           {{- if .Values.javaOpts }}
             - name: JAVA_OPTS
               value: {{ .Values.javaOpts | join " " | quote }}
+          {{- end }}
+          {{- if .Values.opentelemetry.javaagent.enabled }}
+            {{- include "xwiki.opentelemetry.env" . | nindent 12 }}
           {{- end }}
           {{- range .Values.extraEnvVars }}
             - name: {{ .name  }}
@@ -146,6 +152,11 @@ spec:
             {{- if include "xwiki.authenticationKeys" . }}
             - name: authentication-keys
               mountPath: /authentication-keys
+              readOnly: true
+            {{- end }}
+            {{- if .Values.opentelemetry.javaagent.enabled }}
+            - name: opentelemetry-javaagent
+              mountPath: /opentelemetry
               readOnly: true
             {{- end }}
             {{- if .Values.containerSecurityContext.readOnlyRootFilesystem }}
@@ -223,6 +234,11 @@ spec:
         {{- if .Values.initContainers.supportReadonly.enabled }}
         - name: changeable-configs
           emptyDir: {}
+        {{- end }}
+        {{- if .Values.opentelemetry.javaagent.enabled }}
+        - name: opentelemetry-javaagent
+          emptyDir:
+            sizeLimit: 100Mi
         {{- end }}
         {{- if .Values.containerSecurityContext.readOnlyRootFilesystem }}
         {{- if eq .Values.initContainers.supportReadonly.as "jetty" }}

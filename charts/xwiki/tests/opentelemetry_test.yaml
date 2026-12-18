@@ -1,0 +1,323 @@
+suite: test the OpenTelemetry Java agent
+templates:
+  - xwiki.yaml
+  - initialization-secrets.yaml
+  - configmaps.yaml
+  - initialization-configmaps.yaml
+  - secrets.yaml
+  - NOTES.txt
+release:
+  name: wiki
+  namespace: prod
+tests:
+  - it: should not add the agent by default
+    template: xwiki.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.initContainers
+          content:
+            name: opentelemetry-javaagent
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: opentelemetry-javaagent
+          any: true
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[*].name
+          pattern: ^OTEL_
+  - it: should not start XWiki with the agent by default
+    template: initialization-secrets.yaml
+    asserts:
+      - notMatchRegex:
+          path: stringData["entrypoint"]
+          pattern: opentelemetry
+  - it: should copy the agent from its image into a volume of the pod
+    template: xwiki.yaml
+    set:
+      opentelemetry.javaagent.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers
+          content:
+            name: opentelemetry-javaagent
+            image: ghcr.io/open-telemetry/opentelemetry-operator/autoinstrumentation-java:2.34.0
+            imagePullPolicy: IfNotPresent
+            command: ["cp", "/javaagent.jar", "/opentelemetry/javaagent.jar"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities:
+                drop:
+                  - ALL
+              privileged: false
+              seccompProfile:
+                type: RuntimeDefault
+            resources: {}
+            volumeMounts:
+              - name: opentelemetry-javaagent
+                mountPath: /opentelemetry
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: opentelemetry-javaagent
+            emptyDir:
+              sizeLimit: 100Mi
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: opentelemetry-javaagent
+            mountPath: /opentelemetry
+            readOnly: true
+  - it: should start only the Java process of XWiki with the agent
+    template: initialization-secrets.yaml
+    set:
+      opentelemetry.javaagent.enabled: true
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: JAVA_AGENTS=""\n#[^\n]*\nJAVA_AGENTS\+=" -javaagent:/opentelemetry/javaagent\.jar"\n
+      # After the Java command of version.sh, which reads JAVA_OPTS
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: (?s)/bin/version\.sh.*\nunset properties\n.*\n +export JAVA_OPTS="\$\{JAVA_AGENTS\} \$\{JAVA_OPTS\}"
+      - notMatchRegex:
+          path: stringData["entrypoint"]
+          pattern: export JAVA_TOOL_OPTIONS
+  - it: should run the init container as the XWiki container
+    template: xwiki.yaml
+    set:
+      opentelemetry.javaagent.enabled: true
+      containerSecurityContext.enabled: true
+      containerSecurityContext.readOnlyRootFilesystem: true
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers
+          content:
+            name: opentelemetry-javaagent
+            securityContext:
+              runAsUser: 100
+              runAsNonRoot: true
+              allowPrivilegeEscalation: false
+              privileged: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
+              seccompProfile:
+                type: RuntimeDefault
+          any: true
+  - it: should use the image, the digest and the path of the jar that are given
+    template: xwiki.yaml
+    set:
+      opentelemetry.javaagent:
+        enabled: true
+        image:
+          repository: r.example.com/java
+          tag: "2.30.0"
+          digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          pullPolicy: Always
+          jarPath: /opt/agent/opentelemetry-javaagent.jar
+    asserts:
+      - contains:
+          path: spec.template.spec.initContainers
+          content:
+            name: opentelemetry-javaagent
+            image: r.example.com/java@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+            imagePullPolicy: Always
+            command: ["cp", "/opt/agent/opentelemetry-javaagent.jar", "/opentelemetry/javaagent.jar"]
+          any: true
+  - it: should describe the pod in the resource attributes, without OTEL_SERVICE_NAME
+    template: xwiki.yaml
+    set:
+      image.tag: 18.10.1-postgres-tomcat
+      opentelemetry.javaagent.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_K8S_POD_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: metadata.name
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_K8S_NODE_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: spec.nodeName
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+            value: "service.name=wiki-xwiki,k8s.namespace.name=prod,k8s.pod.name=$(OTEL_K8S_POD_NAME),\
+              k8s.node.name=$(OTEL_K8S_NODE_NAME),k8s.container.name=xwiki,k8s.statefulset.name=wiki-xwiki,\
+              service.instance.id=prod.$(OTEL_K8S_POD_NAME).xwiki,service.version=18.10.1-postgres-tomcat"
+      # The secrets in the URLs of XWiki, with the list of the agent
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS
+            value: AWSAccessKeyId,Signature,sig,X-Goog-Signature,form_token,v,validkey,j_password
+      # The thread of a request is named after its URL
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_JAVAAGENT_ADD_THREAD_DETAILS
+            value: "false"
+      # The spans of MySQL Connector/J, made with the OpenTelemetry API of XWiki, carry that name too
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_INSTRUMENTATION_OPENTELEMETRY_API_ENABLED
+            value: "false"
+      # It makes the embedded Solr look for its own tracer
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_SERVICE_NAME
+          any: true
+      # The agent's defaults
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_PROTOCOL
+          any: true
+  - it: should set the endpoint, the protocol, the service name and the resource attributes that are given
+    template: xwiki.yaml
+    documentIndex: 0
+    set:
+      image.name: registry.example.com:5000/xwiki
+      image.tag: 18.4.10
+      workloadStateful: false
+      opentelemetry.javaagent:
+        enabled: true
+        endpoint: http://otel-collector.monitoring:4317
+        protocol: grpc
+        serviceName: wiki-intranet
+        resourceAttributes:
+          deployment.environment.name: production
+          team: docs
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: http://otel-collector.monitoring:4317
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_PROTOCOL
+            value: grpc
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+            value: "service.name=wiki-intranet,k8s.namespace.name=prod,k8s.pod.name=$(OTEL_K8S_POD_NAME),\
+              k8s.node.name=$(OTEL_K8S_NODE_NAME),k8s.container.name=xwiki,k8s.deployment.name=wiki-xwiki,\
+              service.instance.id=prod.$(OTEL_K8S_POD_NAME).xwiki,service.version=18.4.10,\
+              deployment.environment.name=production,team=docs"
+  - it: should not set service.version for an image without tag
+    template: xwiki.yaml
+    set:
+      image.name: registry.example.com:5000/xwiki
+      mysql.enabled: false
+      opentelemetry.javaagent.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+            value: "service.name=wiki-xwiki,k8s.namespace.name=prod,k8s.pod.name=$(OTEL_K8S_POD_NAME),\
+              k8s.node.name=$(OTEL_K8S_NODE_NAME),k8s.container.name=xwiki,k8s.statefulset.name=wiki-xwiki,\
+              service.instance.id=prod.$(OTEL_K8S_POD_NAME).xwiki"
+  - it: should let extraEnvVars replace the variables of the chart
+    template: xwiki.yaml
+    set:
+      opentelemetry.javaagent.enabled: true
+      extraEnvVars:
+        - name: OTEL_JAVAAGENT_ADD_THREAD_DETAILS
+          value: "true"
+        - name: OTEL_EXPORTER_OTLP_HEADERS
+          valueFrom:
+            secretKeyRef:
+              name: otel-token
+              key: headers
+    asserts:
+      # Kubernetes uses the last definition of a variable
+      - equal:
+          path: spec.template.spec.containers[0].env[0]
+          value:
+            name: OTEL_JAVAAGENT_ADD_THREAD_DETAILS
+            value: "false"
+      - equal:
+          path: spec.template.spec.containers[0].env[6]
+          value:
+            name: OTEL_JAVAAGENT_ADD_THREAD_DETAILS
+            value: "true"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_HEADERS
+            valueFrom:
+              secretKeyRef:
+                name: otel-token
+                key: headers
+  - it: should start the agent after the other agents
+    template: initialization-secrets.yaml
+    set:
+      opentelemetry.javaagent.enabled: true
+      customJavaAgent: /agents/my-agent.jar
+      glowroot.enabled: true
+      prometheus.javaagent.enabled: true
+    asserts:
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: (?s)" -javaagent:\$\{PROMETHEUS_JAVAAGENT_JAR\}[^\n]*\n.*\nJAVA_AGENTS\+=" -javaagent:/opentelemetry/
+  - it: should warn when the agent has no endpoint
+    set:
+      opentelemetry.javaagent.enabled: true
+    asserts:
+      - matchRegexRaw:
+          pattern: "(?m)^WARNING: opentelemetry\\.javaagent\\.endpoint is empty"
+        template: NOTES.txt
+      - matchRegex:
+          path: stringData["entrypoint"]
+          pattern: "(?m)^echo >&2 'WARNING: opentelemetry\\.javaagent\\.endpoint is empty[^']*'$"
+        template: initialization-secrets.yaml
+  - it: should not warn when the endpoint is given in extraEnvVars
+    template: NOTES.txt
+    set:
+      opentelemetry.javaagent.enabled: true
+      extraEnvVars:
+        - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+          value: http://collector:4318/v1/traces
+    asserts:
+      - notMatchRegexRaw:
+          pattern: WARNING
+  - it: should warn that the metrics of the JVM are exported twice with the JMX exporter
+    template: NOTES.txt
+    set:
+      opentelemetry.javaagent.enabled: true
+      opentelemetry.javaagent.endpoint: http://collector:4318
+      prometheus.javaagent.enabled: true
+    asserts:
+      - matchRegexRaw:
+          pattern: "(?m)^WARNING: opentelemetry\\.javaagent and prometheus\\.javaagent both export the JVM metrics"
+  - it: should not warn about the metrics of the JVM when the agent does not export them
+    template: NOTES.txt
+    set:
+      opentelemetry.javaagent.enabled: true
+      opentelemetry.javaagent.endpoint: http://collector:4318
+      prometheus.javaagent.enabled: true
+      extraEnvVars:
+        - name: OTEL_INSTRUMENTATION_RUNTIME_TELEMETRY_ENABLED
+          value: "false"
+    asserts:
+      - notMatchRegexRaw:
+          pattern: WARNING
