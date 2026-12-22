@@ -528,31 +528,35 @@ solr:
     registry: ""
     repository: solr
     # With Solr 9+ use the full image: the "slim" one does not contain the "analysis-extras" module needed by XWiki
-    # (automatically enabled through SOLR_MODULES). Solr 10+ (supported since XWiki 18.10.0) is started
-    # in user managed mode. XWiki 16.2.0 to 18.9 needs at least Solr 9.4, and XWiki 18.10.0+ at least Solr 9.11.
+    # (automatically enabled through SOLR_MODULES). XWiki 16.2.0 to 18.9 needs at least Solr 9.4, and XWiki
+    # 18.10.0+ at least Solr 9.11. Solr 10+ is started in user managed mode, but the search of XWiki 18.10.1
+    # failed in the tests with Solr 10.0.0 and 10.1.0: prefer Solr 9.
     tag: 9.11.0
     digest: ""
     pullPolicy: IfNotPresent
   # Major version of Solr (it impacts the name of the cores and how Solr is started), found in image.tag by default
   majorVersion: ""
   # Solr modules to enable (SOLR_MODULES, Solr 9+) in addition to analysis-extras, which the search core of XWiki
-  # needs. Not used when SOLR_MODULES is set in extraEnvVars. For example, "opentelemetry" sends the traces of Solr over
-  # OTLP, usually to an OpenTelemetry Collector; with the OpenTelemetry Java agent of XWiki (opentelemetry.javaagent),
-  # the span of a request to Solr is a child of the span of XWiki that sent it. The module is configured with the OTEL_*
-  # variables of the OpenTelemetry SDK in extraEnvVars, and is only active when OTEL_SERVICE_NAME is set:
+  # needs. Ignored before Solr 9, and when SOLR_MODULES is set in extraEnvVars: it replaces the whole list, so it must
+  # contain analysis-extras.
+  # For example, "opentelemetry" sends the traces of Solr over OTLP, usually to an OpenTelemetry Collector; with the
+  # OpenTelemetry Java agent of XWiki (opentelemetry.javaagent), the span of a request to Solr is a child of the span
+  # of XWiki that sent it. The module is configured with the OTEL_* variables of the OpenTelemetry SDK in extraEnvVars,
+  # and is only active when OTEL_SERVICE_NAME is set:
   #   - OTEL_SERVICE_NAME: e.g. "solr"
   #   - OTEL_EXPORTER_OTLP_ENDPOINT: e.g. http://otel-collector.monitoring:4318
   #   - OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf or grpc. Set it: the default depends on the version of Solr (grpc
   #     up to Solr 10.0, http/protobuf since Solr 10.1)
-  # The spans record the query string of the requests to Solr, which holds the search terms.
+  # Privacy: the spans record the query string of the requests to Solr, which holds the search terms. Each request of
+  # the probes of the pod and each scrape of the metrics also makes a span.
   modules: []
   #  - opentelemetry
-  # Metrics of Solr in Prometheus format, served by Solr itself on /solr/admin/metrics?wt=prometheus (Solr 9 and 10,
-  # whose metric names differ), on the port of the Solr service. An OpenTelemetry Collector can scrape them with its
-  # Prometheus receiver.
+  # Metrics of Solr in Prometheus format, served by Solr itself on /solr/admin/metrics?wt=prometheus since Solr
+  # 9.7 (tested with 9.11.0 and 10.0.0, whose metric names differ), on the port of the Solr service. An OpenTelemetry
+  # Collector can scrape them with its Prometheus receiver.
   metrics:
-    # Create a PodMonitor for them. It needs the CRD of the Prometheus Operator, which the target allocator of the
-    # OpenTelemetry Operator also reads.
+    # Create a PodMonitor for them, only with Solr 9.7+. It needs the CRD of the Prometheus Operator: the install fails
+    # otherwise. The target allocator of the OpenTelemetry Operator also reads PodMonitors.
     podMonitor:
       enabled: false
       labels: {}

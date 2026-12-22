@@ -155,6 +155,13 @@ From 1.x:
 - XWiki indexes its pages again and moves the notifications to the new cores;
 - the label `run: solr` is replaced by `app.kubernetes.io/name: solr`.
 
+The search of XWiki 18.10.1 failed in the tests with Solr 10.0.0 and 10.1.0: prefer Solr 9.
+
+*From all the versions.* The Solr of the chart can now be monitored, which is disabled by default: `solr.modules` for
+its traces, and `solr.metrics.podMonitor` for its metrics, with Solr 9.7 or later and the Prometheus Operator. If you
+set `SOLR_MODULES` in `solr.extraEnvVars`, it still replaces the modules of the chart: keep `analysis-extras` in it,
+which the search of XWiki needs, or remove it and use `solr.modules`.
+
 ### Images that run as a non-root user
 
 XWiki now starts with them (HELM-164), for example with an image based on Jetty and Alpine:
