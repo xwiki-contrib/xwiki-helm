@@ -944,12 +944,13 @@ customTomcatServer:
   #    suffix: ".log"
   #    pattern: '%a host=%{Host}i fproto=%{X-Forwarded-Proto}i fhost=%{X-Forwarded-Host}i ffor=%{X-Forwarded-For}i &quot;%r&quot; %s'
 
-# Java agents: customJavaAgent, glowroot and prometheus.javaagent can be used alone or together, and are started in
-# this order, only in the Java process of XWiki.
+# Java agents: customJavaAgent, glowroot, prometheus.javaagent and opentelemetry.javaagent can be used alone or
+# together. All the enabled ones are started, in this order, only in the Java process of XWiki.
 
 # Path of the jar of another Java agent in the XWiki container, followed by "=" and its options if it has some, e.g.
 # /agents/my-agent.jar=port=9000. Put the jar in the container with extraVolumes and extraVolumeMounts, e.g. from an
-# image volume or an init container (extraInitContainers).
+# image volume or an init container (extraInitContainers). If it is a JMX exporter, don't enable
+# prometheus.javaagent too.
 customJavaAgent: ""
 
 # Glowroot (https://glowroot.org), a Java agent that records the slow requests of XWiki, with a UI on port 4000 of the
@@ -1033,8 +1034,9 @@ infinispan:
 prometheus:
   # The Prometheus JMX exporter (https://github.com/prometheus/jmx_exporter), a Java agent that serves the metrics of
   # the JMX MBeans of XWiki on /metrics on its port. The jar is downloaded when XWiki starts and kept in the data
-  # volume, in prometheus/jmx_javaagent-<version>.jar: it is only downloaded when missing there. Don't enable it with an
-  # image that already starts the JMX exporter: the second exporter stops the Java process of XWiki at its start.
+  # volume, in prometheus/jmx_javaagent-<version>.jar: it is only downloaded when missing there. Don't enable it when
+  # the image or customJavaAgent already starts a JMX exporter: the second one stops the Java process of XWiki at its
+  # start.
   javaagent:
     enabled: false
     port: 12345

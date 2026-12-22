@@ -27,6 +27,7 @@ In the commands, `<fullname>` is `<release>-xwiki`, or the name of the release w
    | `autoscaling.enabled=true` | Set it to `false`, with a fixed `cluster.replicas` | 1.x, Beta.1 |
    | An image that runs as a non-root user | Set [`securityContext.enabled: true`](#images-that-run-as-a-non-root-user) | 1.x, Beta.1 |
    | A `version` or `url` in `glowroot` or `prometheus.javaagent` | Set its `sha256` too, see [Java agents](#java-agents) | 1.x, Beta.1, Beta.2 |
+   | Several of `customJavaAgent`, `glowroot` and `prometheus.javaagent` | Disable the ones you don't want, see [Java agents](#java-agents) | 1.x, Beta.1, Beta.2 |
    | `prometheus.javaagent.enabled=true` | Check your dashboards, see [Java agents](#java-agents) | 1.x, Beta.1, Beta.2 |
    | `prometheus.javaagent.enabled=true` and the PodMonitor of the chart | Set `prometheus.podmonitor.enabled: true`, see [Java agents](#java-agents) | 1.x, Beta.1, Beta.2 |
 
@@ -207,6 +208,10 @@ only serves the metrics on `/metrics`, which the PodMonitor of the chart uses: u
 The PodMonitor of the JMX exporter is no longer created by default, so that `prometheus.javaagent.enabled=true` alone
 installs on a cluster without the Prometheus Operator (HELM-168). If your Prometheus scrapes XWiki through this
 PodMonitor, set `prometheus.podmonitor.enabled: true`: otherwise the upgrade deletes it and the metrics of XWiki stop.
+
+All the enabled agents now start (HELM-165). Before, only the first one of `customJavaAgent`, Glowroot and the JMX
+exporter was started, without any message: disable the ones that you don't want. Two JMX exporters stop XWiki at its
+start: don't enable `prometheus.javaagent` when `customJavaAgent` or the image already starts one.
 
 Glowroot 0.14.8 doesn't read what 0.14.0 recorded: it starts a new history in `glowroot/data/data.mv.db` of the
 volume, and the old `data.h2.db` can be deleted. With Java 21 and 25, Glowroot 0.14.0 logged an error for each class
