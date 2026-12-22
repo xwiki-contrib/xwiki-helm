@@ -266,23 +266,37 @@ mysql:
     # Sub path of the volume to mount
     subPath: ""
   resources: {}
-  # Extension points of the database pod, empty by default. For instance, to monitor the database with an
-  # OpenTelemetry Collector (not deployed by the chart): its mysql receiver connects to the Service of the database
-  # with a monitoring user, created by an init script with a password from a Secret (kept out of the ConfigMap):
+  # Extension points of the database pod, empty by default. A change of these values restarts the database, and the
+  # Service only sends traffic to the pod while all its containers, sidecars included, are ready.
+  # For instance, to monitor the database with an OpenTelemetry Collector (not deployed by the chart): its mysql
+  # receiver connects to the Service of the database with a monitoring user, created by this script with a password
+  # from an existing Secret. The script only runs by itself when the database is created: for an existing one, see
+  # "Metrics of the database" in UPGRADE-2.0.0.md. The password must only have ASCII letters and digits: the script
+  # refuses any other one, since quotes and backslashes would change the SQL.
   #   extraEnvVars:
   #     - name: MONITOR_PASSWORD
   #       valueFrom:
   #         secretKeyRef: {name: database-monitoring, key: password}
   #   initdbScripts:
-  #     # Sourced by the entrypoint of the image, which provides docker_process_sql
   #     10-monitoring.sh: |
-  #       docker_process_sql <<-EOSQL
+  #       if [[ "$MONITOR_PASSWORD" =~ ^[A-Za-z0-9]+$ ]]; then
+  #         MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root <<EOSQL
+  #         -- Keep the password out of the slow query log, where MariaDB writes it in clear
+  #         SET SESSION long_query_time = 3600;
   #         CREATE USER 'monitor'@'%' IDENTIFIED BY '${MONITOR_PASSWORD}';
   #         GRANT PROCESS, REPLICATION CLIENT ON *.* TO 'monitor'@'%';
   #         GRANT SELECT ON performance_schema.* TO 'monitor'@'%';
   #       EOSQL
+  #       else
+  #         echo >&2 "ERROR: user monitor not created: MONITOR_PASSWORD must only have ASCII letters and digits"
+  #       fi
   # The server can't write its slow query log to its output: write it to a file of an extra volume, and let a sidecar
   # print it (e.g. busybox tail -F), so that the Collector's filelog receiver reads it with the other container logs.
+  # This log is sensitive: it holds the values of the statements, such as the content of pages, and can hold
+  # credentials. Restrict who reads it, and only log the slow statements (e.g. --long-query-time=0.5, never 0).
+  # To find the trace of XWiki in this log, the OpenTelemetry agent can add its id to each statement as a comment:
+  # OTEL_INSTRUMENTATION_JDBC_EXPERIMENTAL_SQLCOMMENTER_ENABLED set to "true" in the extraEnvVars of XWiki. It is
+  # experimental and has a cost: the prepared statements are not reused anymore.
   # Annotations of the pod, e.g. sidecar.opentelemetry.io/inject to let the OpenTelemetry Operator add its Collector
   podAnnotations: {}
   # Environment variables added to the database container, after those set by the chart
@@ -346,10 +360,12 @@ mariadb:
     # Sub path of the volume to mount
     subPath: ""
   resources: {}
-  # Extension points of the database pod, empty by default. The example of mysql (monitoring user, slow query log)
-  # works with MariaDB too. The mysql receiver of the OpenTelemetry Collector also reads the performance schema, off by
-  # default in MariaDB: add --performance-schema=ON to args. In a sidecar, mysqld_exporter also needs the privilege
-  # SLAVE MONITOR, which REPLICATION CLIENT includes in MySQL but not in MariaDB.
+  # Extension points of the database pod, empty by default. The comments of mysql (monitoring user, slow query log and
+  # its sensitive content, traces) apply to MariaDB too, with these changes:
+  #  * in the script, replace MYSQL_ROOT_PASSWORD by MARIADB_ROOT_PASSWORD, and the command mysql by mariadb;
+  #  * add --performance-schema=ON to args (off by default in MariaDB), which the mysql receiver of the Collector reads;
+  #  * for mysqld_exporter in a sidecar, also grant SLAVE MONITOR ON *.* to the monitoring user: REPLICATION CLIENT
+  #    includes it in MySQL, but not in MariaDB.
   # Annotations of the pod, e.g. sidecar.opentelemetry.io/inject to let the OpenTelemetry Operator add its Collector
   podAnnotations: {}
   # Environment variables added to the database container, after those set by the chart
@@ -413,23 +429,40 @@ postgresql:
     # Sub path of the volume to mount
     subPath: ""
   resources: {}
-  # Extension points of the database pod, empty by default. For instance, to monitor the database with an
-  # OpenTelemetry Collector (not deployed by the chart): its postgresql receiver connects to the Service of the
-  # database with a monitoring user, created by an init script with a password from a Secret (kept out of the
-  # ConfigMap):
+  # Extension points of the database pod, empty by default. A change of these values restarts the database, and the
+  # Service only sends traffic to the pod while all its containers, sidecars included, are ready.
+  # For instance, to monitor the database with an OpenTelemetry Collector (not deployed by the chart): its postgresql
+  # receiver connects to the Service of the database with a monitoring user, created by this script with a password
+  # from an existing Secret. The script only runs by itself when the database is created: for an existing one, see
+  # "Metrics of the database" in UPGRADE-2.0.0.md. It needs PostgreSQL 15 or later (\getenv of psql).
   #   extraEnvVars:
   #     - name: MONITOR_PASSWORD
   #       valueFrom:
   #         secretKeyRef: {name: database-monitoring, key: password}
   #   initdbScripts:
-  #     # Sourced by the entrypoint of the image
   #     10-monitoring.sh: |
-  #       psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v password="$MONITOR_PASSWORD" <<-'EOSQL'
+  #       psql -X -v ON_ERROR_STOP=1 -U "${MONITOR_ADMIN:-$POSTGRES_USER}" -d "$POSTGRES_DB" <<'EOSQL'
+  #         \getenv password MONITOR_PASSWORD
+  #         -- Keep the password out of the log of the server, also after an error, and of pg_stat_statements
+  #         SET log_statement = 'none';
+  #         SET log_min_duration_statement = -1;
+  #         SET log_min_error_statement = 'panic';
+  #         SET pg_stat_statements.track_utility = off;
+  #         -- psql escapes the quotes and the backslashes of the password
   #         CREATE ROLE monitor LOGIN PASSWORD :'password';
   #         GRANT pg_monitor TO monitor;
   #       EOSQL
-  # For the top queries of the receiver, also add "-c shared_preload_libraries=pg_stat_statements" to args and
-  # "CREATE EXTENSION pg_stat_statements;" to the script.
+  # For the top queries of the receiver, also add "CREATE EXTENSION pg_stat_statements;" to the script, and to args, as
+  # two entries:
+  #     - -c
+  #     - shared_preload_libraries=pg_stat_statements
+  # The receiver also tries to explain these queries: without read access to the tables of XWiki, each try logs an ERROR
+  # in the log of the server.
+  # The log of the statements (e.g. log_min_duration_statement=500 to only log the slow ones) is sensitive: it holds
+  # their values, such as the content of pages, and can hold credentials. Restrict who reads it.
+  # To find the trace of XWiki in this log and in the query samples of the receiver, the OpenTelemetry agent can add its
+  # id to each statement as a comment: OTEL_INSTRUMENTATION_JDBC_EXPERIMENTAL_SQLCOMMENTER_ENABLED set to "true" in the
+  # extraEnvVars of XWiki. It is experimental and has a cost: the prepared statements are not reused anymore.
   # Annotations of the pod, e.g. sidecar.opentelemetry.io/inject to let the OpenTelemetry Operator add its Collector
   podAnnotations: {}
   # Environment variables added to the database container, after those set by the chart

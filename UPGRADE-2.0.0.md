@@ -77,9 +77,38 @@ stop after the upgrade. To keep metrics of the database, either:
 - or run the exporter yourself next to the database with `<database>.sidecars`, and create its Service and
   ServiceMonitor.
 
-To create the monitoring user, see the example of `extraEnvVars` and `initdbScripts` of each database in
-[values.yaml](charts/xwiki/values.yaml). Init scripts only run when the database is created: for a database upgraded
-from 1.x, run the SQL of the example once, e.g. with `kubectl exec -it <release>-mysql-0 -- mysql -u root -p`.
+To create the monitoring user:
+
+1. Create the Secret of its password. This command generates the password without showing it, and without leaving it in
+   the history of the shell or in the arguments of a process:
+
+   ```
+   openssl rand -hex 24 | tr -d '\n' | kubectl -n <namespace> create secret generic database-monitoring \
+     --from-file=password=/dev/stdin
+   ```
+
+2. Add the `extraEnvVars` and the script `10-monitoring.sh` of the example of your database in
+   [values.yaml](charts/xwiki/values.yaml) to your values. The script reads the password from the environment of the
+   container: never write the password in the script, which is stored in a ConfigMap.
+3. Install or upgrade the release. An upgrade restarts the database.
+4. A new database runs the script when it is created. An existing one, e.g. upgraded from 1.x, doesn't: run the script
+   once in its container. Don't paste its SQL in a SQL client, which doesn't replace the variable of the password.
+
+   ```
+   # MySQL
+   kubectl -n <namespace> exec <release>-mysql-0 -c mysql -- bash /docker-entrypoint-initdb.d/10-monitoring.sh
+   # MariaDB
+   kubectl -n <namespace> exec <release>-mariadb-0 -c mariadb -- bash /docker-entrypoint-initdb.d/10-monitoring.sh
+   # PostgreSQL, created by a 2.0.0 version
+   kubectl -n <namespace> exec <release>-postgresql-0 -c postgresql -- \
+     bash /docker-entrypoint-initdb.d/10-monitoring.sh
+   # PostgreSQL, upgraded from 1.x: its superuser is postgres, not the user of XWiki
+   kubectl -n <namespace> exec <release>-postgresql-0 -c postgresql -- \
+     env MONITOR_ADMIN=postgres bash /docker-entrypoint-initdb.d/10-monitoring.sh
+   ```
+
+The logs of the statements (slow query log, `log_min_duration_statement`) are sensitive: they hold values such as the
+content of pages, and can hold credentials. Restrict who reads them before you send them to a Collector.
 
 ### Choice of the database
 
