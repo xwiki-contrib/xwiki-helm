@@ -1125,8 +1125,8 @@ Init container that copies the jar of the OpenTelemetry Java agent from its imag
 {{- end -}}
 
 {{/*
-Environment variables of the OpenTelemetry Java agent in the XWiki container. The ones of extraEnvVars come after them,
-so they take precedence.
+Environment variables that the chart sets for the OpenTelemetry Java agent in the XWiki container. The ones of
+extraEnvVars replace them: see xwiki.extraEnv.
 */}}
 {{- define "xwiki.opentelemetry.env" -}}
 {{- $agent := .Values.opentelemetry.javaagent -}}
@@ -1177,6 +1177,52 @@ so they take precedence.
 {{- end }}
 - name: OTEL_RESOURCE_ATTRIBUTES
   value: {{ join "," $attributes | quote }}
+{{- end -}}
+
+{{/*
+Environment variables of the OpenTelemetry Java agent, then the ones of extraEnvVars, in the XWiki container. A variable
+of extraEnvVars replaces the one of the agent with the same name, so that the name is not defined twice.
+Kubernetes only expands $(NAME) when NAME is defined before:
+- the variables of extraEnvVars keep their order, after the ones of the agent
+- OTEL_RESOURCE_ATTRIBUTES comes after the variables of extraEnvVars that replace the ones it uses
+*/}}
+{{- define "xwiki.extraEnv" -}}
+{{- $names := list -}}
+{{- /* Number of variables of extraEnvVars that OTEL_RESOURCE_ATTRIBUTES must follow */ -}}
+{{- $position := 0 -}}
+{{- range $index, $var := .Values.extraEnvVars -}}
+{{- $names = append $names $var.name -}}
+{{- if has $var.name (list "OTEL_K8S_POD_NAME" "OTEL_K8S_NODE_NAME") -}}
+{{- $position = add1 $index -}}
+{{- end -}}
+{{- end -}}
+{{- $env := list -}}
+{{- $attributes := list -}}
+{{- if .Values.opentelemetry.javaagent.enabled -}}
+{{- range $var := include "xwiki.opentelemetry.env" . | fromYamlArray -}}
+{{- if not (has $var.name $names) -}}
+{{- if and $position (eq $var.name "OTEL_RESOURCE_ATTRIBUTES") -}}
+{{- $attributes = list $var -}}
+{{- else -}}
+{{- $env = append $env $var -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- range $index, $var := .Values.extraEnvVars -}}
+{{- $env = append $env $var -}}
+{{- if eq (int $position) (int (add1 $index)) -}}
+{{- $env = concat $env $attributes -}}
+{{- end -}}
+{{- end -}}
+{{- range $env }}
+- name: {{ .name }}
+  {{- if hasKey . "valueFrom" }}
+  valueFrom: {{- toYaml .valueFrom | nindent 4 }}
+  {{- else }}
+  value: {{ .value | quote }}
+  {{- end }}
+{{- end }}
 {{- end -}}
 
 {{/*

@@ -82,16 +82,8 @@ spec:
             - name: JAVA_OPTS
               value: {{ .Values.javaOpts | join " " | quote }}
           {{- end }}
-          {{- if .Values.opentelemetry.javaagent.enabled }}
-            {{- include "xwiki.opentelemetry.env" . | nindent 12 }}
-          {{- end }}
-          {{- range .Values.extraEnvVars }}
-            - name: {{ .name  }}
-            {{- if hasKey . "valueFrom" }}
-              valueFrom: {{- toYaml .valueFrom | nindent 16 }}
-            {{- else }}
-              value: {{ .value | quote }}
-            {{- end }}
+          {{- with (include "xwiki.extraEnv" .) }}
+            {{- . | nindent 12 }}
           {{- end }}
           {{ include "xwiki.database.env" . | indent 12 }}
           {{- if .Values.solr.enabled }}

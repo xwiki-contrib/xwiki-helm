@@ -236,38 +236,186 @@ tests:
             value: "service.name=wiki-xwiki,k8s.namespace.name=prod,k8s.pod.name=$(OTEL_K8S_POD_NAME),\
               k8s.node.name=$(OTEL_K8S_NODE_NAME),k8s.container.name=xwiki,k8s.statefulset.name=wiki-xwiki,\
               service.instance.id=prod.$(OTEL_K8S_POD_NAME).xwiki"
-  - it: should let extraEnvVars replace the variables of the chart
+  - it: should let extraEnvVars replace the variables of the chart, without duplicates
+    template: xwiki.yaml
+    set:
+      opentelemetry.javaagent.enabled: true
+      opentelemetry.javaagent.endpoint: http://collector:4318
+      extraEnvVars:
+        - name: OTEL_JAVAAGENT_ADD_THREAD_DETAILS
+          value: "true"
+        - name: OTEL_EXPORTER_OTLP_ENDPOINT
+          valueFrom:
+            secretKeyRef:
+              name: otel
+              key: endpoint
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_JAVAAGENT_ADD_THREAD_DETAILS
+          any: true
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+          any: true
+          count: 1
+      # The other variables of the chart, then the ones of extraEnvVars
+      - equal:
+          path: spec.template.spec.containers[0].env[0]
+          value:
+            name: OTEL_INSTRUMENTATION_OPENTELEMETRY_API_ENABLED
+            value: "false"
+      - equal:
+          path: spec.template.spec.containers[0].env[5]
+          value:
+            name: OTEL_JAVAAGENT_ADD_THREAD_DETAILS
+            value: "true"
+      - equal:
+          path: spec.template.spec.containers[0].env[6]
+          value:
+            name: OTEL_EXPORTER_OTLP_ENDPOINT
+            valueFrom:
+              secretKeyRef:
+                name: otel
+                key: endpoint
+  - it: should set the resource attributes after the variables of extraEnvVars that they use
+    template: xwiki.yaml
+    set:
+      image.tag: 18.10.1-postgres-tomcat
+      opentelemetry.javaagent.enabled: true
+      extraEnvVars:
+        - name: FOO
+          value: bar
+        - name: OTEL_K8S_NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: status.hostIP
+        - name: OTEL_K8S_POD_NAME
+          value: wiki-$(FOO)
+        - name: ATTRIBUTES
+          value: $(OTEL_RESOURCE_ATTRIBUTES)
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_K8S_NODE_NAME
+          any: true
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_K8S_POD_NAME
+          any: true
+          count: 1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+          any: true
+          count: 1
+      # Kubernetes only expands the variables defined before
+      - equal:
+          path: spec.template.spec.containers[0].env[3]
+          value:
+            name: FOO
+            value: bar
+      - equal:
+          path: spec.template.spec.containers[0].env[4]
+          value:
+            name: OTEL_K8S_NODE_NAME
+            valueFrom:
+              fieldRef:
+                fieldPath: status.hostIP
+      - equal:
+          path: spec.template.spec.containers[0].env[5]
+          value:
+            name: OTEL_K8S_POD_NAME
+            value: wiki-$(FOO)
+      - equal:
+          path: spec.template.spec.containers[0].env[6]
+          value:
+            name: OTEL_RESOURCE_ATTRIBUTES
+            value: "service.name=wiki-xwiki,k8s.namespace.name=prod,k8s.pod.name=$(OTEL_K8S_POD_NAME),\
+              k8s.node.name=$(OTEL_K8S_NODE_NAME),k8s.container.name=xwiki,k8s.statefulset.name=wiki-xwiki,\
+              service.instance.id=prod.$(OTEL_K8S_POD_NAME).xwiki,service.version=18.10.1-postgres-tomcat"
+      - equal:
+          path: spec.template.spec.containers[0].env[7]
+          value:
+            name: ATTRIBUTES
+            value: $(OTEL_RESOURCE_ATTRIBUTES)
+  - it: should let extraEnvVars replace the resource attributes with the variables defined before
     template: xwiki.yaml
     set:
       opentelemetry.javaagent.enabled: true
       extraEnvVars:
-        - name: OTEL_JAVAAGENT_ADD_THREAD_DETAILS
-          value: "true"
-        - name: OTEL_EXPORTER_OTLP_HEADERS
-          valueFrom:
-            secretKeyRef:
-              name: otel-token
-              key: headers
+        - name: TEAM
+          value: docs
+        - name: OTEL_RESOURCE_ATTRIBUTES
+          value: service.name=wiki,k8s.pod.name=$(OTEL_K8S_POD_NAME),team=$(TEAM)
     asserts:
-      # Kubernetes uses the last definition of a variable
-      - equal:
-          path: spec.template.spec.containers[0].env[0]
-          value:
-            name: OTEL_JAVAAGENT_ADD_THREAD_DETAILS
-            value: "false"
-      - equal:
-          path: spec.template.spec.containers[0].env[6]
-          value:
-            name: OTEL_JAVAAGENT_ADD_THREAD_DETAILS
-            value: "true"
       - contains:
           path: spec.template.spec.containers[0].env
           content:
-            name: OTEL_EXPORTER_OTLP_HEADERS
+            name: OTEL_RESOURCE_ATTRIBUTES
+          any: true
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].env[3]
+          value:
+            name: OTEL_K8S_POD_NAME
             valueFrom:
-              secretKeyRef:
-                name: otel-token
-                key: headers
+              fieldRef:
+                fieldPath: metadata.name
+      - equal:
+          path: spec.template.spec.containers[0].env[5]
+          value:
+            name: TEAM
+            value: docs
+      - equal:
+          path: spec.template.spec.containers[0].env[6]
+          value:
+            name: OTEL_RESOURCE_ATTRIBUTES
+            value: service.name=wiki,k8s.pod.name=$(OTEL_K8S_POD_NAME),team=$(TEAM)
+  - it: should not change the values of extraEnvVars that replace the variables of the chart
+    template: xwiki.yaml
+    set:
+      opentelemetry.javaagent.enabled: true
+      extraEnvVars:
+        - name: OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS
+          # $$(NAME) is the text $(NAME) for Kubernetes, which does not expand it
+          value: $$(OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS),token
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS
+          any: true
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].env[5]
+          value:
+            name: OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS
+            value: $$(OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS),token
+  - it: should keep the variables of the agent in extraEnvVars when the agent is disabled
+    template: xwiki.yaml
+    set:
+      extraEnvVars:
+        - name: OTEL_K8S_POD_NAME
+          value: wiki
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[0]
+          value:
+            name: OTEL_K8S_POD_NAME
+            value: wiki
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OTEL_RESOURCE_ATTRIBUTES
+          any: true
   - it: should start the agent after the other agents
     template: initialization-secrets.yaml
     set:
