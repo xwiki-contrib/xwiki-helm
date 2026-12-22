@@ -3,14 +3,15 @@
 How to upgrade an existing release of the chart to 2.0.0, from a 1.x version or from a previous 2.0.0-Beta.N. This file
 is updated with each beta, until the final version.
 
-**Current version: 2.0.0-Beta.2.** This is a pre-release: test the upgrade on a copy of your instance first.
+**Current version: 2.0.0-Beta.3.** This is a pre-release: test the upgrade on a copy of your instance first.
 
 In the commands, `<fullname>` is `<release>-xwiki`, or the name of the release when it contains "xwiki".
 
 ## Before you upgrade
 
 1. Back up the database and the volumes of XWiki and Solr.
-2. From a version older than 1.8.0, upgrade to 1.8.0 first: the upgrade is only tested from 1.8.0 and 2.0.0-Beta.1.
+2. From a version older than 1.8.0, upgrade to 1.8.0 first. The upgrade to 2.0.0-Beta.3 was tested from 1.8.0 and
+   2.0.0-Beta.2, and the upgrade from 2.0.0-Beta.1 only to 2.0.0-Beta.2.
 3. Change your values according to this table:
 
    | You have | What to do | From |
@@ -35,8 +36,11 @@ In the commands, `<fullname>` is `<release>-xwiki`, or the name of the release w
 helm upgrade <release> xwiki-helm/xwiki --version <version> -n <namespace> -f <your values> --timeout 30m
 ```
 
-- Do not use `--reuse-values` from 1.8.0: the upgrade stops with the error `nil pointer evaluating interface
-  {}.enabled`, and nothing is changed. Give your values file, or use `--reset-then-reuse-values`.
+- Do not use `--reuse-values`, from 1.x or from a previous beta: it ignores the default values added since, which the
+  chart needs, and the upgrade stops with an error such as `nil pointer evaluating interface {}.enabled`. Give your
+  values file, or use `--reset-then-reuse-values`.
+- Expect a restart of the pods of XWiki and of the database deployed by the chart at each change of the version of the
+  chart, even with the same values: their labels contain this version.
 - Before the upgrade, a job migrates the data of the release: database, volumes of the XWiki nodes, Solr. Helm waits for
   it, 5 minutes by default: use a higher `--timeout` with a lot of data.
 - XWiki is stopped during the migration of a cluster.
