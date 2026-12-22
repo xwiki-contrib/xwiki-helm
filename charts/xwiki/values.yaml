@@ -120,7 +120,9 @@ javaOptsSecrets:
 # xwiki-trusted-certificates builds a Java truststore from them, and XWiki uses it through javax.net.ssl.trustStore,
 # which can then not be set in javaOpts, javaOptsSecrets, properties or propertiesSecret.
 # The truststore is built when the pod starts: restart the pods after a change of the certificates.
-# Not covered: the client certificates (mutual TLS) presented by XWiki.
+# Not covered: the client certificates (mutual TLS) presented by XWiki, the other pods (Solr, database), and the
+# commands that are not Java, such as curl, which downloads Glowroot and the JMX exporter. When their url is a mirror
+# with an internal authority, add this authority to the image, or use a file:// URL (see glowroot.url).
 trustedCertificates:
   # append: trust the certificates of sources in addition to the authorities provided by Java.
   # replace: only trust the certificates of sources. Then:
