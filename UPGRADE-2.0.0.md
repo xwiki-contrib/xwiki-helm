@@ -10,8 +10,8 @@ In the commands, `<fullname>` is `<release>-xwiki`, or the name of the release w
 ## Before you upgrade
 
 1. Back up the database and the volumes of XWiki and Solr.
-2. From a version older than 1.8.0, upgrade to 1.8.0 first. The upgrade to 2.0.0-Beta.3 was tested from 1.8.0 and
-   2.0.0-Beta.2, and the upgrade from 2.0.0-Beta.1 only to 2.0.0-Beta.2.
+2. From a version older than 1.8.0, upgrade to 1.8.0 first. During development we tested upgrades from 1.8.0 and
+   2.0.0-Beta.2. From 2.0.0-Beta.1 we only tested the upgrade to 2.0.0-Beta.2.
 3. Change your values according to this table:
 
    | You have | What to do | From |
@@ -37,9 +37,9 @@ In the commands, `<fullname>` is `<release>-xwiki`, or the name of the release w
 helm upgrade <release> xwiki-helm/xwiki --version <version> -n <namespace> -f <your values> --timeout 30m
 ```
 
-- Do not use `--reuse-values`, from 1.x or from a previous beta: it ignores the default values added since, which the
-  chart needs, and the upgrade stops with an error such as `nil pointer evaluating interface {}.enabled`. Give your
-  values file, or use `--reset-then-reuse-values`.
+- Do not use `--reuse-values` from 1.x or a previous beta. It omits new defaults that the chart needs and can stop
+  the upgrade with an error such as `nil pointer evaluating interface {}.enabled`. Pass your values file or use
+  `--reset-then-reuse-values`.
 - Expect a restart of the pods of XWiki and of the database deployed by the chart at each change of the version of the
   chart, even with the same values: their labels contain this version.
 - Before the upgrade, a job migrates the data of the release: database, volumes of the XWiki nodes, Solr. Helm waits for
@@ -91,8 +91,9 @@ To create the monitoring user:
    [values.yaml](charts/xwiki/values.yaml) to your values. The script reads the password from the environment of the
    container: never write the password in the script, which is stored in a ConfigMap.
 3. Install or upgrade the release. An upgrade restarts the database.
-4. A new database runs the script when it is created. An existing one, e.g. upgraded from 1.x, doesn't: run the script
-   once in its container. Don't paste its SQL in a SQL client, which doesn't replace the variable of the password.
+4. A new database runs the script when it is created. For an existing database, run **only the matching command**
+   below, once, after the database is ready. Don't paste the SQL into a client: it may use the variable name as the
+   password. Changing the Secret later does not change the password in the database.
 
    ```
    # MySQL

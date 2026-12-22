@@ -588,8 +588,8 @@ solr:
   # 9.7 (tested with 9.11.0 and 10.0.0, whose metric names differ), on the port of the Solr service. An OpenTelemetry
   # Collector can scrape them with its Prometheus receiver.
   metrics:
-    # Create a PodMonitor for them, only with Solr 9.7+. It needs the CRD of the Prometheus Operator: the install fails
-    # otherwise. The target allocator of the OpenTelemetry Operator also reads PodMonitors.
+    # Enable this only for Solr 9.7 or later: the chart does not check the version. Installation fails without the
+    # PodMonitor CRD of the Prometheus Operator. The target allocator of the OpenTelemetry Operator also reads PodMonitors.
     podMonitor:
       enabled: false
       labels: {}
@@ -1122,9 +1122,9 @@ prometheus:
 #   - OTEL_INSTRUMENTATION_SANITIZATION_URL_EXPERIMENTAL_SENSITIVE_QUERY_PARAMETERS: query parameters whose values are
 #     replaced by REDACTED in the URLs. The chart sets the ones of the agent and the ones of XWiki that carry secrets:
 #     "AWSAccessKeyId,Signature,sig,X-Goog-Signature,form_token,v,validkey,j_password". A new value replaces this list.
-# Privacy: the spans hold the URLs of the requests with their query string, so the search terms and any secret in a
-# parameter that is not in the list above, and the logs are the ones of XWiki, e.g. with the login name of a failed
-# authentication. Restrict the access to the collector and to its storage, or stop sending a signal.
+# Privacy: spans can contain search terms and secrets in URL parameters not listed above. Redaction in spans does not
+# sanitize XWiki logs, which can include tokens and login names. Restrict access to the Collector and its storage or
+# disable the corresponding signal.
 # The chart sets OTEL_RESOURCE_ATTRIBUTES and the ones below, unless they are set in extraEnvVars. It also sets
 # OTEL_JAVAAGENT_ADD_THREAD_DETAILS to false: the name of the thread of a request is its URL, with its query string,
 # which can hold tokens. And it sets OTEL_INSTRUMENTATION_OPENTELEMETRY_API_ENABLED to false: the libraries of XWiki
